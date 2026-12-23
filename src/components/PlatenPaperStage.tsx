@@ -23,6 +23,7 @@ import {
 } from "react-native";
 import {
   GestureDetector,
+  useNativeGesture,
   usePanGesture,
 } from "react-native-gesture-handler";
 import Animated, {
@@ -32,6 +33,7 @@ import Animated, {
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withSequence,
   withSpring,
   withTiming,
@@ -59,6 +61,8 @@ import {
   TYPEWRITER_FONT_BOLD,
 } from "@/utils/typewriter";
 
+export type PlatenStageMode = "onboarding" | "home" | "editor";
+
 interface PlatenPaperStageProps {
   value: string;
   onChangeText: (text: string) => void;
@@ -67,6 +71,12 @@ interface PlatenPaperStageProps {
   topInsetPadding?: number;
   bottomReservedHeight?: number;
   onFocusChange?: (focused: boolean) => void;
+  stageMode?: PlatenStageMode;
+  noteKey?: string;
+  homeContent?: React.ReactNode;
+  onSwipeBack?: () => void;
+  previewMode?: boolean;
+  previewFocused?: boolean;
 }
 
 interface BentLineProps {
@@ -228,10 +238,29 @@ export function PlatenPaperStage({
   topInsetPadding = 64,
   bottomReservedHeight = 72,
   onFocusChange,
+  stageMode,
+  noteKey = "default",
+  homeContent,
+  onSwipeBack,
+  previewMode = false,
+  previewFocused = false,
 }: PlatenPaperStageProps) {
+  const resolvedMode: PlatenStageMode =
+    stageMode ?? (previewMode ? "onboarding" : "editor");
+  const isHomeMode = resolvedMode === "home";
+  const isOnboardingMode = resolvedMode === "onboarding";
+  const isEditorMode = resolvedMode === "editor";
+
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const prevValueRef = useRef<string>(value);
+  const prevValueRef = useRef<{ key: string; text: string }>({
+    key: noteKey,
+    text: value,
+  });
+  const prevPreviewRef = useRef<{ mode: PlatenStageMode; len: number }>({
+    mode: resolvedMode,
+    len: value.length,
+  });
   const lastSoundAtRef = useRef<number>(0);
   const lastNextSoundAtRef = useRef<number>(0);
   const pendingKeySoundRef = useRef<{
@@ -241,19 +270,64 @@ export function PlatenPaperStage({
   }>({ typeCount: 0, enterCount: 0, updatedAt: 0 });
   const lastEditTimeRef = useRef<number>(0);
   const lastInferredCursorRef = useRef<number>(value.length);
+  const pendingTapFocusRef = useRef<{
+    index: number;
+    line: number;
+    at: number;
+  }>({ index: -1, line: 0, at: 0 });
   const isFocusedRef = useRef<boolean>(false);
+  const allowFocusRef = useRef<boolean>(false);
+  const didDragRef = useRef<boolean>(false);
+  const isMomentumRef = useRef<boolean>(false);
+  const touchStartedInMomentumRef = useRef<boolean>(false);
+  const lastDragEventAtRef = useRef<number>(0);
   const activeScrollLineRef = useRef<number>(0);
 
-  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  const [stageSize, setStageSize] = useState({
+    width: 0,
+    height: 0,
+    maxHeight: 0,
+  });
+  const hasInitializedBottomRef = useRef(false);
   const [measuredCharWidth, setMeasuredCharWidth] = useState(FONT_SIZE * 0.6);
-  const [measuredContentHeight, setMeasuredContentHeight] = useState(0);
-  const [cursorIndex, setCursorIndex] = useState(value.length);
+  const [measuredHeightState, setMeasuredHeightState] = useState({
+    key: noteKey,
+    height: 0,
+  });
+  const [cursorState, setCursorState] = useState({
+    key: noteKey,
+    index: value.length,
+  });
   const [isFocused, setIsFocused] = useState(false);
+
+  const measuredContentHeight =
+    measuredHeightState.key === noteKey ? measuredHeightState.height : 0;
+  const cursorIndex =
+    cursorState.key === noteKey ? cursorState.index : value.length;
+
+  const setCursorIndex = useCallback(
+    (nextIndex: number) => {
+      setCursorState({ key: noteKey, index: nextIndex });
+    },
+    [noteKey]
+  );
+
+  const setMeasuredContentHeight = useCallback(
+    (nextHeight: number) => {
+      setMeasuredHeightState({ key: noteKey, height: nextHeight });
+    },
+    [noteKey]
+  );
 
   const { playTypeSound, playNextLineSound } = useTypewriterSound(lamp.soundEnabled);
 
   const foldProgress = useSharedValue(0);
+  const lampDimProgress = useSharedValue(isHomeMode ? 0.42 : 1);
+  const homeSheetProgress = useSharedValue(isHomeMode ? 1 : 0);
+  const pageSheetProgress = useSharedValue(isHomeMode ? 0 : 1);
   const scrollYSV = useSharedValue(0);
+  const touchStartScrollYSV = useSharedValue(0);
+  const didScrollMovedSV = useSharedValue(false);
   const scrollTopPadSV = useSharedValue(200);
   const paperBottomSV = useSharedValue(300);
   const maxTopYSV = useSharedValue(80);
@@ -268,18 +342,28 @@ export function PlatenPaperStage({
   const hapticsEnabledSV = useSharedValue(lamp.hapticsEnabled);
   const hammerOffsetY = useSharedValue(0);
   const keystrokeFlare = useSharedValue(0);
+  const backDragX = useSharedValue(0);
+  const backSwipeArmedSV = useSharedValue(false);
 
-  const restPaperBottom = Math.max(210, Math.round(stageSize.height * 0.48));
+  const restPaperBottom = isEditorMode
+    ? Math.max(230, Math.round(stageSize.height * 0.52))
+    : Math.max(240, Math.round(stageSize.height * 0.6));
   const activePaperBottom = Math.max(
     220,
     Math.min(
       stageSize.height -
         bottomReservedHeight -
         (PLATEN_HEIGHT - PAPER_OVERLAP_INTO_PLATEN),
-      Math.max(310, stageSize.height * 0.72)
+      Math.max(280, stageSize.height * 0.72)
     )
   );
-  const paperBottom = isFocused ? activePaperBottom : restPaperBottom;
+  const effectiveFocused = isEditorMode
+    ? isFocused
+    : isOnboardingMode
+      ? previewFocused
+      : false;
+  const paperBottom =
+    isEditorMode && isFocused ? activePaperBottom : restPaperBottom;
   const maxTopY = Math.min(112, Math.max(64, paperBottom * 0.25));
 
   const scrollTopPad = Math.max(
@@ -293,29 +377,115 @@ export function PlatenPaperStage({
 
   useEffect(() => {
     scrollTopPadSV.set(scrollTopPad);
-    paperBottomSV.set(paperBottom);
     maxTopYSV.set(maxTopY);
     stageWidthSV.set(stageSize.width);
   }, [
     scrollTopPad,
-    paperBottom,
     maxTopY,
     stageSize.width,
     scrollTopPadSV,
-    paperBottomSV,
     maxTopYSV,
     stageWidthSV,
   ]);
 
   useEffect(() => {
-    const targetFold = isFocused ? 1 : 0;
-    foldProgress.set(
-      withTiming(targetFold, {
-        duration: 460,
+    if (stageSize.height <= 0 || paperBottom <= 0) return;
+    if (!hasInitializedBottomRef.current) {
+      hasInitializedBottomRef.current = true;
+      paperBottomSV.set(paperBottom);
+      return;
+    }
+    paperBottomSV.set(
+      withTiming(paperBottom, {
+        duration: 260,
         easing: Easing.bezier(0.22, 1, 0.36, 1),
       })
     );
-  }, [isFocused, foldProgress]);
+  }, [stageSize.height, paperBottom, paperBottomSV]);
+
+  useEffect(() => {
+    const targetFold = effectiveFocused ? 1 : 0;
+    foldProgress.set(
+      withTiming(targetFold, {
+        duration: 400,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+      })
+    );
+  }, [effectiveFocused, foldProgress]);
+
+  useEffect(() => {
+    const ease = Easing.bezier(0.22, 1, 0.36, 1);
+    lampDimProgress.set(
+      withTiming(isHomeMode ? 0.44 : 1, { duration: 380, easing: ease })
+    );
+    if (isHomeMode) {
+      const alreadyExited = pageSheetProgress.get() < 0.05;
+      pageSheetProgress.set(withTiming(0, { duration: 240, easing: ease }));
+      homeSheetProgress.set(
+        alreadyExited
+          ? withTiming(1, { duration: 220, easing: ease })
+          : withDelay(140, withTiming(1, { duration: 360, easing: ease }))
+      );
+    } else {
+      backDragX.set(0);
+      homeSheetProgress.set(withTiming(0, { duration: 200, easing: ease }));
+      pageSheetProgress.set(
+        withDelay(90, withTiming(1, { duration: 320, easing: ease }))
+      );
+    }
+  }, [isHomeMode, lampDimProgress, homeSheetProgress, pageSheetProgress, backDragX]);
+
+  useEffect(() => {
+    if (isEditorMode) {
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+      });
+    }
+  }, [noteKey, isEditorMode]);
+
+  useEffect(() => {
+    if (!isOnboardingMode) {
+      prevPreviewRef.current = { mode: resolvedMode, len: 0 };
+      return;
+    }
+    const prevLen =
+      prevPreviewRef.current.mode === resolvedMode
+        ? prevPreviewRef.current.len
+        : 0;
+    prevPreviewRef.current = { mode: resolvedMode, len: value.length };
+
+    if (value.length > prevLen) {
+      const added = value.slice(prevLen);
+      const isNewline = added.includes("\n");
+      if (isNewline) {
+        playNextLineSound();
+      } else {
+        playTypeSound();
+      }
+      triggerKeystrokeHaptic(lamp.hapticsEnabled, isNewline);
+      hammerOffsetY.set(
+        withSequence(
+          withTiming(-4, { duration: 42 }),
+          withSpring(0, { damping: 16, stiffness: 420 })
+        )
+      );
+      keystrokeFlare.set(
+        withSequence(
+          withTiming(1, { duration: 45 }),
+          withTiming(0, { duration: 150 })
+        )
+      );
+    }
+  }, [
+    isOnboardingMode,
+    resolvedMode,
+    value,
+    lamp.hapticsEnabled,
+    playNextLineSound,
+    playTypeSound,
+    hammerOffsetY,
+    keystrokeFlare,
+  ]);
 
   const textAreaWidth = Math.max(
     120,
@@ -326,7 +496,9 @@ export function PlatenPaperStage({
     Math.floor((textAreaWidth - 2) / measuredCharWidth)
   );
 
-  const safeCursorIndex = Math.min(cursorIndex, value.length);
+  const safeCursorIndex = isOnboardingMode
+    ? value.length
+    : Math.min(cursorIndex, value.length);
 
   const cursorLayout = useMemo(
     () => computeCursorLayout(value, safeCursorIndex, maxCols),
@@ -363,9 +535,13 @@ export function PlatenPaperStage({
 
   const targetCarriageX = useMemo(() => {
     if (stageSize.width <= 0) return TEXT_HORIZONTAL_PADDING + 4;
+    if (isHomeMode) {
+      return stageSize.width / 2;
+    }
     const rawX = TEXT_HORIZONTAL_PADDING + cursorLayout.col * measuredCharWidth;
     return Math.min(maxCarriageX, Math.max(minCarriageX, rawX));
   }, [
+    isHomeMode,
     cursorLayout.col,
     measuredCharWidth,
     stageSize.width,
@@ -420,53 +596,186 @@ export function PlatenPaperStage({
     scrollRef.current?.scrollTo({ y: targetY, animated: true });
   }, []);
 
-  const prevFocusedRef = useRef(false);
-  useEffect(() => {
-    const justFocused = isFocused && !prevFocusedRef.current;
-    prevFocusedRef.current = isFocused;
-    if (!justFocused && paperBottomRef.current <= 0) return;
-    if (!isFocused && !justFocused) {
-      return;
-    }
-    const targetY = Math.max(0, activeScrollLine * LINE_HEIGHT);
-    const raf = requestAnimationFrame(() => {
-      scrollRef.current?.scrollTo({ y: targetY, animated: true });
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [activeScrollLine, computedTextHeight, isFocused]);
-
   const dismissOnDrag = useCallback(() => {
+    allowFocusRef.current = false;
+    didDragRef.current = true;
+    lastDragEventAtRef.current = Date.now();
     inputRef.current?.blur();
+    setIsFocused(false);
+    onFocusChange?.(false);
     Keyboard.dismiss();
+  }, [onFocusChange]);
+
+  const markDragEnded = useCallback(() => {
+    lastDragEventAtRef.current = Date.now();
   }, []);
 
+  const markMomentumStart = useCallback(() => {
+    isMomentumRef.current = true;
+  }, []);
+
+  const markMomentumEnd = useCallback(() => {
+    isMomentumRef.current = false;
+    lastDragEventAtRef.current = Date.now();
+  }, []);
+
+  const handleScrollTouchStart = useCallback(() => {
+    didDragRef.current = false;
+    touchStartedInMomentumRef.current = isMomentumRef.current;
+    touchStartScrollYSV.set(scrollYSV.get());
+    didScrollMovedSV.set(false);
+  }, [didScrollMovedSV, scrollYSV, touchStartScrollYSV]);
+
   const dragDismissRef = useRef(dismissOnDrag);
+  const dragEndedRef = useRef(markDragEnded);
+  const momentumStartRef = useRef(markMomentumStart);
+  const momentumEndRef = useRef(markMomentumEnd);
+  const swipeBackRef = useRef(onSwipeBack);
   useEffect(() => {
     dragDismissRef.current = dismissOnDrag;
-  }, [dismissOnDrag]);
+    dragEndedRef.current = markDragEnded;
+    momentumStartRef.current = markMomentumStart;
+    momentumEndRef.current = markMomentumEnd;
+    swipeBackRef.current = onSwipeBack;
+  }, [dismissOnDrag, markDragEnded, markMomentumStart, markMomentumEnd, onSwipeBack]);
 
   const invokeDismissOnDrag = useCallback(() => {
     dragDismissRef.current();
   }, []);
 
+  const invokeDragEnded = useCallback(() => {
+    dragEndedRef.current();
+  }, []);
+
+  const invokeMomentumStart = useCallback(() => {
+    momentumStartRef.current();
+  }, []);
+
+  const invokeMomentumEnd = useCallback(() => {
+    momentumEndRef.current();
+  }, []);
+
+  const invokeSwipeBack = useCallback(() => {
+    swipeBackRef.current?.();
+  }, []);
+
+  const editorScrollNativeGesture = useNativeGesture();
+
+  const backPanGesture = usePanGesture({
+    enabled: isEditorMode && Boolean(onSwipeBack),
+    simultaneousWith: editorScrollNativeGesture,
+    activeOffsetX: 18,
+    failOffsetY: [-12, 12],
+    onActivate: () => {
+      "worklet";
+      backSwipeArmedSV.set(false);
+      scheduleOnRN(invokeDismissOnDrag);
+      scheduleOnRN(triggerDragHaptic, hapticsEnabledSV.get(), "pickup");
+    },
+    onUpdate: (event) => {
+      "worklet";
+      const width = Math.max(200, stageWidthSV.get());
+      const nextX = Math.max(0, Math.min(width, event.translationX - 18));
+      backDragX.set(nextX);
+
+      const armed = nextX >= width * 0.3;
+      if (armed !== backSwipeArmedSV.get()) {
+        backSwipeArmedSV.set(armed);
+        scheduleOnRN(triggerDragHaptic, hapticsEnabledSV.get(), "step");
+      }
+    },
+    onDeactivate: (event) => {
+      "worklet";
+      const width = Math.max(200, stageWidthSV.get());
+      const currentX = backDragX.get();
+      const shouldReturn =
+        currentX >= width * 0.3 || (event.velocityX > 650 && currentX > 48);
+
+      if (shouldReturn) {
+        scheduleOnRN(triggerDragHaptic, hapticsEnabledSV.get(), "settle");
+        backDragX.set(
+          withTiming(
+            width,
+            { duration: 200, easing: Easing.out(Easing.cubic) },
+            (finished) => {
+              "worklet";
+              if (finished) {
+                pageSheetProgress.set(0);
+                backDragX.set(0);
+                scheduleOnRN(invokeSwipeBack);
+              }
+            }
+          )
+        );
+        return;
+      }
+
+      backSwipeArmedSV.set(false);
+      backDragX.set(
+        withSpring(0, { damping: 20, stiffness: 300, mass: 0.65 })
+      );
+    },
+  });
+
   const animatedScrollHandler = useAnimatedScrollHandler({
     onScroll: (event) => {
       "worklet";
-      scrollYSV.set(event.contentOffset.y);
+      const y = event.contentOffset.y;
+      scrollYSV.set(y);
+      if (Math.abs(y - touchStartScrollYSV.get()) > 2) {
+        didScrollMovedSV.set(true);
+      }
     },
     onBeginDrag: () => {
       "worklet";
+      didScrollMovedSV.set(true);
       scheduleOnRN(invokeDismissOnDrag);
+    },
+    onEndDrag: () => {
+      "worklet";
+      scheduleOnRN(invokeDragEnded);
+    },
+    onMomentumBegin: () => {
+      "worklet";
+      scheduleOnRN(invokeMomentumStart);
+    },
+    onMomentumEnd: () => {
+      "worklet";
+      scheduleOnRN(invokeMomentumEnd);
     },
   });
 
   const handleInputFocus = useCallback(() => {
+    if (!allowFocusRef.current) {
+      inputRef.current?.blur();
+      Keyboard.dismiss();
+      return;
+    }
     setIsFocused(true);
     onFocusChange?.(true);
-    scrollToActiveLine(activeScrollLine);
-  }, [onFocusChange, scrollToActiveLine, activeScrollLine]);
+    const pendingTap = pendingTapFocusRef.current;
+    if (Date.now() - pendingTap.at < 320 && pendingTap.index >= 0) {
+      const targetIdx = pendingTap.index;
+      requestAnimationFrame(() => {
+        if (Platform.OS === "web") {
+          const el = inputRef.current as unknown as {
+            setSelectionRange?: (s: number, e: number) => void;
+          } | null;
+          el?.setSelectionRange?.(targetIdx, targetIdx);
+        } else {
+          inputRef.current?.setSelection?.(targetIdx, targetIdx);
+        }
+      });
+    }
+    const targetLine =
+      Date.now() - pendingTap.at < 320
+        ? pendingTap.line
+        : activeScrollLineRef.current;
+    scrollToActiveLine(targetLine);
+  }, [onFocusChange, scrollToActiveLine]);
 
   const handleInputBlur = useCallback(() => {
+    allowFocusRef.current = false;
     setIsFocused(false);
     onFocusChange?.(false);
   }, [onFocusChange]);
@@ -501,6 +810,15 @@ export function PlatenPaperStage({
         })
       );
 
+      pendingTapFocusRef.current = {
+        index: nextIdx,
+        line: activeScrollLine,
+        at: Date.now(),
+      };
+      activeScrollLineRef.current = activeScrollLine;
+      allowFocusRef.current = true;
+      setIsFocused(true);
+      onFocusChange?.(true);
       inputRef.current?.focus();
       if (Platform.OS === "web") {
         const el = inputRef.current as unknown as {
@@ -519,6 +837,8 @@ export function PlatenPaperStage({
       minCarriageX,
       maxCarriageX,
       carriageX,
+      onFocusChange,
+      setCursorIndex,
     ]
   );
 
@@ -568,9 +888,17 @@ export function PlatenPaperStage({
   const handleStageLayout = useCallback((event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     if (width > 0 && height > 0) {
-      setStageSize((prev) =>
-        prev.width === width && prev.height === height ? prev : { width, height }
-      );
+      setStageSize((prev) => {
+        const nextMaxH = Math.max(prev.maxHeight, height);
+        if (
+          prev.width === width &&
+          prev.height === height &&
+          prev.maxHeight === nextMaxH
+        ) {
+          return prev;
+        }
+        return { width, height, maxHeight: nextMaxH };
+      });
     }
   }, []);
 
@@ -635,7 +963,10 @@ export function PlatenPaperStage({
 
   const handleChangeText = useCallback(
     (nextText: string) => {
-      const prevText = prevValueRef.current;
+      const prevText =
+        prevValueRef.current.key === noteKey
+          ? prevValueRef.current.text
+          : value;
       const addedChars = nextText.length > prevText.length;
       const prevLineBreaks = prevText.split("\n").length;
       const nextLineBreaks = nextText.split("\n").length;
@@ -649,7 +980,7 @@ export function PlatenPaperStage({
       const movedToNextLine =
         addedChars && (addedNewline || nextLayout.visualLine > prevVisualLine);
 
-      prevValueRef.current = nextText;
+      prevValueRef.current = { key: noteKey, text: nextText };
       const now = Date.now();
       lastEditTimeRef.current = now;
       lastInferredCursorRef.current = nextCursor;
@@ -696,6 +1027,7 @@ export function PlatenPaperStage({
               mass: 0.45,
             })
           );
+          scrollToActiveLine(nextLayout.visualLine);
         }
         triggerKeystrokeHaptic(lamp.hapticsEnabled, addedNewline);
         hammerOffsetY.set(
@@ -722,6 +1054,8 @@ export function PlatenPaperStage({
       onChangeText(nextText);
     },
     [
+      noteKey,
+      value,
       carriageX,
       cursorIndex,
       cursorLayout.visualLine,
@@ -735,22 +1069,44 @@ export function PlatenPaperStage({
       playTypeSound,
       hammerOffsetY,
       keystrokeFlare,
+      setCursorIndex,
+      setMeasuredContentHeight,
+      scrollToActiveLine,
     ]
   );
 
   const handleSelectionChange = useCallback(
     (event: TextInputSelectionChangeEvent) => {
       const nextEnd = event.nativeEvent.selection.end;
+      const pendingTap = pendingTapFocusRef.current;
+      if (
+        Date.now() - pendingTap.at < 220 &&
+        pendingTap.index >= 0 &&
+        nextEnd !== pendingTap.index
+      ) {
+        const targetIdx = pendingTap.index;
+        requestAnimationFrame(() => {
+          if (Platform.OS === "web") {
+            const el = inputRef.current as unknown as {
+              setSelectionRange?: (s: number, e: number) => void;
+            } | null;
+            el?.setSelectionRange?.(targetIdx, targetIdx);
+          } else {
+            inputRef.current?.setSelection?.(targetIdx, targetIdx);
+          }
+        });
+        return;
+      }
       if (
         Date.now() - lastEditTimeRef.current < 90 &&
         nextEnd < lastInferredCursorRef.current &&
-        prevValueRef.current.endsWith("\n")
+        prevValueRef.current.text.endsWith("\n")
       ) {
         return;
       }
       setCursorIndex(nextEnd);
     },
-    []
+    [setCursorIndex]
   );
 
   const handleContentSizeChange = useCallback(
@@ -760,36 +1116,143 @@ export function PlatenPaperStage({
         setMeasuredContentHeight(nextH);
       }
     },
-    []
+    [setMeasuredContentHeight]
   );
 
   const handlePaperPress = useCallback(
     (event: GestureResponderEvent) => {
-      const y = event.nativeEvent.locationY;
-      if (isFocused && (y < maxTopY || y > paperBottom + 16)) {
+      if (!isEditorMode) return;
+      if (
+        didDragRef.current ||
+        touchStartedInMomentumRef.current ||
+        didScrollMovedSV.get() ||
+        Date.now() - lastDragEventAtRef.current < 160
+      ) {
+        return;
+      }
+
+      const { locationX, locationY } = event.nativeEvent;
+      const viewportY = locationY - scrollYSV.get();
+
+      if (isFocused && (viewportY < maxTopY || viewportY > paperBottom + 16)) {
+        allowFocusRef.current = false;
+        setIsFocused(false);
+        onFocusChange?.(false);
         inputRef.current?.blur();
         Keyboard.dismiss();
         return;
       }
+
+      const rawLine = Math.floor((locationY - scrollTopPad) / LINE_HEIGHT);
+      const tappedLine = Math.max(
+        0,
+        Math.min(visualLines.length - 1, rawLine)
+      );
+      const tappedCol = Math.max(
+        0,
+        Math.round((locationX - TEXT_HORIZONTAL_PADDING) / measuredCharWidth)
+      );
+      const tappedIdx = getTextIndexAtLineCol(
+        value,
+        tappedLine,
+        tappedCol,
+        maxCols
+      );
+
+      pendingTapFocusRef.current = {
+        index: tappedIdx,
+        line: tappedLine,
+        at: Date.now(),
+      };
+      activeScrollLineRef.current = tappedLine;
+      setCursorIndex(tappedIdx);
+
+      allowFocusRef.current = true;
+      setIsFocused(true);
+      onFocusChange?.(true);
       inputRef.current?.focus();
+      requestAnimationFrame(() => {
+        if (Platform.OS === "web") {
+          const el = inputRef.current as unknown as {
+            setSelectionRange?: (s: number, e: number) => void;
+          } | null;
+          el?.setSelectionRange?.(tappedIdx, tappedIdx);
+        } else {
+          inputRef.current?.setSelection?.(tappedIdx, tappedIdx);
+        }
+      });
     },
-    [isFocused, maxTopY, paperBottom]
+    [
+      didScrollMovedSV,
+      isEditorMode,
+      isFocused,
+      maxCols,
+      maxTopY,
+      measuredCharWidth,
+      onFocusChange,
+      paperBottom,
+      scrollTopPad,
+      scrollYSV,
+      setCursorIndex,
+      value,
+      visualLines.length,
+    ]
   );
 
   const handleLowerDeskPress = useCallback(() => {
+    if (!isEditorMode) return;
+    allowFocusRef.current = false;
     inputRef.current?.blur();
     Keyboard.dismiss();
-  }, []);
+  }, [isEditorMode]);
 
   const fontFamily = fontLoaded ? TYPEWRITER_FONT_BOLD : FALLBACK_MONO_FONT;
 
   const lampW = Math.max(620, stageSize.width * 2.4);
   const lampCx = lampW / 2;
-  const lampOriginY = paperBottom - 34;
+  const lampCanvasH = Math.max(320, Math.round(stageSize.maxHeight * 0.72));
+  const lampOriginY = lampCanvasH - 34;
+
+  const upperMaskAnimatedStyle = useAnimatedStyle(() => ({
+    height: paperBottomSV.value,
+  }));
+
+  const platenBarAnimatedStyle = useAnimatedStyle(() => ({
+    top: paperBottomSV.value - PAPER_OVERLAP_INTO_PLATEN,
+  }));
 
   const lampAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: lampDimProgress.value,
     transform: [{ translateX: carriageX.value - lampCx }],
   }));
+
+  const homeSheetAnimatedStyle = useAnimatedStyle(() => {
+    const drag = backDragX.value;
+    const width = Math.max(200, stageWidthSV.value);
+    const peek = Math.min(1, drag / (width * 0.38));
+    const baseOpacity = homeSheetProgress.value;
+    const combinedOpacity = Math.max(baseOpacity, peek * 0.85);
+    return {
+      opacity: combinedOpacity,
+      transform: [
+        { translateX: drag > 0 && baseOpacity < 0.05 ? (1 - peek) * -20 : 0 },
+        { translateY: (1 - combinedOpacity) * 16 },
+      ],
+    };
+  });
+
+  const pageSheetAnimatedStyle = useAnimatedStyle(() => {
+    const drag = backDragX.value;
+    const width = Math.max(200, stageWidthSV.value);
+    const dragRatio = Math.min(1, drag / (width * 0.44));
+    return {
+      opacity: pageSheetProgress.value * (1 - dragRatio * 0.72),
+      transform: [
+        { translateX: drag },
+        { translateY: (1 - pageSheetProgress.value) * -14 },
+      ],
+    };
+  });
 
   const carriageAnimatedStyle = useAnimatedStyle(() => ({
     transform: [
@@ -821,33 +1284,35 @@ export function PlatenPaperStage({
 
   const stageWidth = stageSize.width;
   const animatedVoidMaskProps = useAnimatedProps(() => {
-    if (stageWidth <= 0 || paperBottom <= 0) {
+    const pBottom = paperBottomSV.value;
+    if (stageWidth <= 0 || pBottom <= 0) {
       return { d: "" };
     }
     const innerD = buildBentPaperPathWorklet(
       stageWidth,
-      paperBottom,
+      pBottom,
       foldProgress.value,
-      maxTopY
+      maxTopYSV.value
     );
     return {
-      d: `M 0 0 H ${stageWidth} V ${paperBottom} H 0 Z ${innerD}`,
+      d: `M 0 0 H ${stageWidth} V ${pBottom} H 0 Z ${innerD}`,
     };
-  }, [stageWidth, paperBottom, maxTopY]);
+  }, [stageWidth]);
 
   const animatedPaperEdgeProps = useAnimatedProps(() => {
-    if (stageWidth <= 0 || paperBottom <= 0) {
+    const pBottom = paperBottomSV.value;
+    if (stageWidth <= 0 || pBottom <= 0) {
       return { d: "" };
     }
     return {
       d: buildBentPaperPathWorklet(
         stageWidth,
-        paperBottom,
+        pBottom,
         foldProgress.value,
-        maxTopY
+        maxTopYSV.value
       ),
     };
-  }, [stageWidth, paperBottom, maxTopY]);
+  }, [stageWidth]);
 
   const intensityFactor = getIntensityFactor(lamp.intensity);
   const reachScale = lamp.reach / 210;
@@ -902,7 +1367,12 @@ export function PlatenPaperStage({
     [fontFamily, maxCols, measuredCharWidth, computedTextHeight]
   );
 
-  const renderedLines = value.length === 0 ? ["Begin here."] : visualLines;
+  const renderedLines =
+    value.length === 0
+      ? isEditorMode
+        ? ["Begin here."]
+        : [""]
+      : visualLines;
 
   return (
     <View style={styles.stage} onLayout={handleStageLayout}>
@@ -921,6 +1391,7 @@ export function PlatenPaperStage({
           <Pressable
             onPress={handleLowerDeskPress}
             accessible={false}
+            pointerEvents={isEditorMode ? "auto" : "none"}
             style={styles.fullBackdrop}
           >
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
@@ -961,27 +1432,27 @@ export function PlatenPaperStage({
           </Pressable>
 
           {/* Upper Lamp Light Layer (0 .. paperBottom) */}
-          <View
+          <Animated.View
             pointerEvents="none"
-            style={[styles.upperStageMask, { height: paperBottom }]}
+            style={[styles.upperStageMask, upperMaskAnimatedStyle]}
           >
             {/* Sliding Clean V-Shaped Warm Lamp Bloom */}
             <Animated.View
               pointerEvents="none"
               style={[
                 styles.lampLayer,
-                { width: lampW, height: paperBottom },
+                { width: lampW, height: lampCanvasH },
                 lampAnimatedStyle,
               ]}
             >
-              <Svg width={lampW} height={paperBottom}>
+              <Svg width={lampW} height={lampCanvasH}>
                 <Defs>
                   <RadialGradient
                     id="lampRadialBloom"
                     cx={lampCx}
                     cy={lampOriginY - 12}
                     rx={Math.max(240, stageSize.width * 0.7 * reachScale)}
-                    ry={Math.max(230, paperBottom * 0.96 * reachScale)}
+                    ry={Math.max(230, lampCanvasH * 0.96 * reachScale)}
                     gradientUnits="userSpaceOnUse"
                   >
                     <Stop
@@ -1058,7 +1529,7 @@ export function PlatenPaperStage({
                   x={0}
                   y={0}
                   width={lampW}
-                  height={paperBottom}
+                  height={lampCanvasH}
                   fill="url(#lampRadialBloom)"
                 />
 
@@ -1066,14 +1537,14 @@ export function PlatenPaperStage({
                   x={0}
                   y={0}
                   width={lampCx}
-                  height={paperBottom}
+                  height={lampCanvasH}
                   fill="url(#leftVShadow)"
                 />
                 <Rect
                   x={lampCx}
                   y={0}
                   width={lampW - lampCx}
-                  height={paperBottom}
+                  height={lampCanvasH}
                   fill="url(#rightVShadow)"
                 />
 
@@ -1081,7 +1552,7 @@ export function PlatenPaperStage({
                   x={0}
                   y={0}
                   width={lampW}
-                  height={paperBottom}
+                  height={lampCanvasH}
                   fill="url(#typingCoreGlow)"
                 />
               </Svg>
@@ -1098,7 +1569,7 @@ export function PlatenPaperStage({
                   top: 0,
                   left: 0,
                   width: stageSize.width,
-                  height: stageSize.height,
+                  height: stageSize.maxHeight,
                   opacity: 0.2,
                 }}
               />
@@ -1107,11 +1578,7 @@ export function PlatenPaperStage({
             {/* Subtle keystroke tungsten shimmer */}
             <Animated.View
               pointerEvents="none"
-              style={[
-                styles.flareSpot,
-                { top: Math.max(0, lampOriginY - 46) },
-                flareAnimatedStyle,
-              ]}
+              style={[styles.flareSpot, { bottom: 6 }, flareAnimatedStyle]}
             >
               <Svg width={108} height={84}>
                 <Defs>
@@ -1133,7 +1600,7 @@ export function PlatenPaperStage({
             </Animated.View>
 
             {/* Quiet resting prompt when sheet is empty */}
-            {value.length === 0 && (
+            {value.length === 0 && isEditorMode && (
               <View
                 pointerEvents="none"
                 style={[
@@ -1146,85 +1613,111 @@ export function PlatenPaperStage({
                 </Text>
               </View>
             )}
-          </View>
+          </Animated.View>
+
+          {/* Home Desk Sheet Layer (renders on textured paper, scrolls under platen) */}
+          {homeContent ? (
+            <Animated.View
+              pointerEvents={isHomeMode ? "auto" : "none"}
+              style={[styles.homeSheetLayer, homeSheetAnimatedStyle]}
+            >
+              {homeContent}
+            </Animated.View>
+          ) : null}
 
           {/* Full-Height Typewriter Ink Paper Scroll & Editor (lines bend along top curve) */}
-          <Pressable
-            onPress={handlePaperPress}
-            style={[
-              styles.editorTouchWrap,
-              {
-                height: stageSize.height,
-                paddingHorizontal: TEXT_HORIZONTAL_PADDING,
-              },
-            ]}
-          >
-            <Animated.ScrollView
-              ref={scrollRef}
-              showsVerticalScrollIndicator={false}
-              keyboardDismissMode="on-drag"
-              keyboardShouldPersistTaps="handled"
-              scrollEventThrottle={16}
-              onScroll={animatedScrollHandler}
-              onContentSizeChange={handleScrollViewContentSizeChange}
-              contentContainerStyle={{
-                paddingTop: scrollTopPad,
-                paddingBottom: scrollBottomPad,
-              }}
+          <GestureDetector gesture={backPanGesture}>
+            <Animated.View
+              pointerEvents={isEditorMode ? "auto" : "none"}
+              style={[
+                styles.editorTouchWrap,
+                { height: stageSize.height },
+                pageSheetAnimatedStyle,
+              ]}
             >
-              <View style={[styles.linesBlock, { minHeight: computedTextHeight }]}>
-                {/* Per-line bent ink renderer */}
-                <View pointerEvents="none">
-                  {renderedLines.map((line, index) => (
-                    <BentLine
-                      key={`line-${index}`}
-                      line={line}
-                      lineIndex={index}
-                      isPlaceholder={value.length === 0}
-                      fontFamily={fontFamily}
-                      scrollYSV={scrollYSV}
-                      scrollTopPadSV={scrollTopPadSV}
-                      paperBottomSV={paperBottomSV}
-                      maxTopYSV={maxTopYSV}
-                      stageWidthSV={stageWidthSV}
-                      foldProgress={foldProgress}
-                    />
-                  ))}
-                </View>
+              <GestureDetector gesture={editorScrollNativeGesture}>
+                <Animated.ScrollView
+                  ref={scrollRef}
+                  showsVerticalScrollIndicator={false}
+                  scrollEnabled={isEditorMode}
+                  keyboardDismissMode="on-drag"
+                  keyboardShouldPersistTaps="handled"
+                  scrollEventThrottle={16}
+                  onTouchStart={handleScrollTouchStart}
+                  onScroll={animatedScrollHandler}
+                  onContentSizeChange={handleScrollViewContentSizeChange}
+                >
+              <Pressable
+                onPress={handlePaperPress}
+                disabled={!isEditorMode}
+                style={{
+                  minHeight: stageSize.height,
+                  paddingTop: scrollTopPad,
+                  paddingBottom: scrollBottomPad,
+                  paddingHorizontal: TEXT_HORIZONTAL_PADDING,
+                }}
+              >
+                <View style={[styles.linesBlock, { minHeight: computedTextHeight }]}>
+                  {/* Per-line bent ink renderer */}
+                  <View pointerEvents="none">
+                    {renderedLines.map((line, index) => (
+                      <BentLine
+                        key={`line-${index}`}
+                        line={line}
+                        lineIndex={index}
+                        isPlaceholder={value.length === 0 && isEditorMode}
+                        fontFamily={fontFamily}
+                        scrollYSV={scrollYSV}
+                        scrollTopPadSV={scrollTopPadSV}
+                        paperBottomSV={paperBottomSV}
+                        maxTopYSV={maxTopYSV}
+                        stageWidthSV={stageWidthSV}
+                        foldProgress={foldProgress}
+                      />
+                    ))}
+                  </View>
 
-                {/* Interactive native TextInput overlay (transparent glyphs, visible cursor) */}
-                <TextInput
-                  ref={inputRef}
-                  value={value}
-                  onKeyPress={handleKeyPress}
-                  onChangeText={handleChangeText}
-                  onSelectionChange={handleSelectionChange}
-                  onContentSizeChange={handleContentSizeChange}
-                  onFocus={handleInputFocus}
-                  onBlur={handleInputBlur}
-                  multiline
-                  scrollEnabled={false}
-                  selectionColor="rgba(128, 86, 26, 0.35)"
-                  cursorColor="#171512"
-                  textAlignVertical="top"
-                  autoCapitalize="sentences"
-                  autoCorrect
-                  style={activeTextStyle}
-                />
-              </View>
-            </Animated.ScrollView>
-          </Pressable>
+                  {/* Interactive native TextInput overlay (mounted on native only while writing) */}
+                  {isEditorMode && (isFocused || Platform.OS === "web") && (
+                    <TextInput
+                      ref={inputRef}
+                      value={value}
+                      onKeyPress={handleKeyPress}
+                      onChangeText={handleChangeText}
+                      onSelectionChange={handleSelectionChange}
+                      onContentSizeChange={handleContentSizeChange}
+                      onFocus={handleInputFocus}
+                      onBlur={handleInputBlur}
+                      autoFocus={Platform.OS !== "web"}
+                      caretHidden={!isFocused}
+                      pointerEvents={isFocused ? "auto" : "none"}
+                      multiline
+                      scrollEnabled={false}
+                      selectionColor="rgba(128, 86, 26, 0.35)"
+                      cursorColor="#171512"
+                      textAlignVertical="top"
+                      autoCapitalize="sentences"
+                      autoCorrect
+                      style={activeTextStyle}
+                    />
+                  )}
+                </View>
+              </Pressable>
+                </Animated.ScrollView>
+              </GestureDetector>
+            </Animated.View>
+          </GestureDetector>
 
           {/* Top-Bent Paper Shading & Void Mask (clips upper edge above platen) */}
-          <View
+          <Animated.View
             pointerEvents="none"
-            style={[styles.topOverlayLayer, { height: paperBottom }]}
+            style={[styles.topOverlayLayer, upperMaskAnimatedStyle]}
           >
             <Animated.View
               pointerEvents="none"
               style={[StyleSheet.absoluteFill, shadeAnimatedStyle]}
             >
-              <Svg width={stageSize.width} height={paperBottom}>
+              <Svg width={stageSize.width} height={lampCanvasH}>
                 <Defs>
                   <LinearGradient
                     id="topBendShading"
@@ -1250,7 +1743,7 @@ export function PlatenPaperStage({
             <Svg
               pointerEvents="none"
               width={stageSize.width}
-              height={paperBottom}
+              height={lampCanvasH}
               style={StyleSheet.absoluteFill}
             >
               <AnimatedPath
@@ -1265,14 +1758,12 @@ export function PlatenPaperStage({
                 strokeWidth={1}
               />
             </Svg>
-          </View>
+          </Animated.View>
 
-          {/* Full-Width Platen Roller Bar + Draggable Capsule Carriage */}
-          <View
-            style={[
-              styles.platenBarWrap,
-              { top: paperBottom - PAPER_OVERLAP_INTO_PLATEN },
-            ]}
+          {/* Persistent Full-Width Platen Roller Bar + Draggable Capsule Carriage */}
+          <Animated.View
+            pointerEvents={isEditorMode ? "box-none" : "none"}
+            style={[styles.platenBarWrap, platenBarAnimatedStyle]}
           >
             <Svg pointerEvents="none" width={stageSize.width} height={PLATEN_HEIGHT}>
               <Defs>
@@ -1334,7 +1825,7 @@ export function PlatenPaperStage({
                 </View>
               </Animated.View>
             </GestureDetector>
-          </View>
+          </Animated.View>
         </>
       )}
     </View>
@@ -1387,7 +1878,7 @@ const styles = StyleSheet.create({
   },
   lampLayer: {
     position: "absolute",
-    top: 0,
+    bottom: 0,
     left: 0,
   },
   flareSpot: {
@@ -1412,6 +1903,14 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
+    zIndex: 2,
+  },
+  homeSheetLayer: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
     zIndex: 2,
   },
   linesBlock: {

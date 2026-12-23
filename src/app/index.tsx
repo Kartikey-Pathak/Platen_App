@@ -1,71 +1,212 @@
-import { useFonts, CourierPrime_400Regular, CourierPrime_700Bold } from "@expo-google-fonts/courier-prime";
-import { useFocusEffect, useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
+import {
+  CourierPrime_400Regular,
+  CourierPrime_700Bold,
+  useFonts,
+} from "@expo-google-fonts/courier-prime";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
-  FlatList,
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
+  Share,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
-import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+import { PlatenControls } from "@/components/PlatenControls";
+import { PlatenHomeSheet } from "@/components/PlatenHomeSheet";
+import {
+  PlatenPaperStage,
+  PlatenStageMode,
+} from "@/components/PlatenPaperStage";
 import {
   createNote,
   deleteNoteById,
-  formatRelativeDate,
-  getNoteExcerpt,
   getNoteHeadline,
+  loadLampSettings,
   loadNotes,
+  markOnboardingSeen,
+  saveLampSettings,
+  upsertNoteContent,
 } from "@/storage/notes-store";
-import { Note } from "@/types/note";
+import { DEFAULT_LAMP_SETTINGS, LampSettings, Note } from "@/types/note";
 import {
   FALLBACK_MONO_FONT,
   formatGroupedNumber,
-  TYPEWRITER_FONT_BOLD,
+  triggerControlHaptic,
   TYPEWRITER_FONT_FAMILY,
 } from "@/utils/typewriter";
 
-export default function NotesDeskScreen() {
-  const router = useRouter();
+const PAGE_TARGET_CHARS = 3000;
+const ONBOARDING_TEXT = "Welcome to your space.";
+const ONBOARDING_DELAYS_MS = [
+  480, 105, 85, 80, 95, 88, 92, 145, 95, 85, 140, 100, 88, 84, 92, 150, 98,
+  86, 82, 88, 94, 115,
+];
+const ONBOARDING_HOLD_MS = 650;
+
+let welcomePlayedThisLaunch = false;
+
+export default function PlatenDeskScreen() {
+  const insets = useSafeAreaInsets();
   const [fontsLoaded] = useFonts({
     CourierPrime_400Regular,
     CourierPrime_700Bold,
   });
 
+  const [ready, setReady] = useState(false);
+  const [stageMode, setStageMode] = useState<PlatenStageMode>(() =>
+    welcomePlayedThisLaunch ? "home" : "onboarding"
+  );
   const [notes, setNotes] = useState<Note[]>([]);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [lamp, setLamp] = useState<LampSettings>(DEFAULT_LAMP_SETTINGS);
 
-  const refreshNotes = useCallback(async () => {
-    const items = await loadNotes();
-    setNotes(items);
-    setIsLoaded(true);
+  const [onboardingText, setOnboardingText] = useState("");
+  const [onboardingBent, setOnboardingBent] = useState(false);
+
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [editorContent, setEditorContent] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [isEditorFocused, setIsEditorFocused] = useState(false);
+
+  const latestContentRef = useRef("");
+  const dirtyRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lampSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onboardingFinishedRef = useRef(welcomePlayedThisLaunch);
+
+  const editorChromeOpacity = useSharedValue(0);
+
+  useEffect(() => {
+    let active = true;
+
+    async function hydrate() {
+      const [items, storedLamp] = await Promise.all([
+        loadNotes(),
+        loadLampSettings(),
+      ]);
+      if (!active) return;
+
+      setNotes(items);
+      setLamp(storedLamp);
+      setReady(true);
+    }
+
+    hydrate();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  useFocusEffect(
-    useCallback(() => {
-      refreshNotes();
-    }, [refreshNotes])
-  );
+  const finishOnboarding = useCallback(() => {
+    if (onboardingFinishedRef.current) return;
+    onboardingFinishedRef.current = true;
+    welcomePlayedThisLaunch = true;
+    setOnboardingBent(false);
+    markOnboardingSeen().catch(() => {});
+    setStageMode("home");
+  }, []);
 
-  const handleCreateSheet = useCallback(async () => {
-    const note = await createNote("");
-    router.push({ pathname: "/note/[id]", params: { id: note.id } });
-  }, [router]);
+  useEffect(() => {
+    if (stageMode !== "onboarding") return;
+    const timers: ReturnType<typeof setTimeout>[] = [];
 
-  const handleOpenNote = useCallback(
-    (id: string) => {
-      router.push({ pathname: "/note/[id]", params: { id } });
-    },
-    [router]
-  );
+    timers.push(
+      setTimeout(() => {
+        setOnboardingBent(true);
+      }, 90)
+    );
+
+    let elapsed = 0;
+    for (let i = 0; i < ONBOARDING_TEXT.length; i += 1) {
+      elapsed += ONBOARDING_DELAYS_MS[i] ?? 100;
+      const sliceEnd = i + 1;
+      timers.push(
+        setTimeout(() => {
+          setOnboardingText(ONBOARDING_TEXT.slice(0, sliceEnd));
+        }, elapsed)
+      );
+    }
+
+    timers.push(
+      setTimeout(() => {
+        finishOnboarding();
+      }, elapsed + ONBOARDING_HOLD_MS)
+    );
+
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+    };
+  }, [stageMode, finishOnboarding]);
+
+  useEffect(() => {
+    editorChromeOpacity.set(
+      withTiming(stageMode === "editor" ? 1 : 0, {
+        duration: stageMode === "editor" ? 280 : 180,
+        easing: Easing.bezier(0.22, 1, 0.36, 1),
+      })
+    );
+  }, [stageMode, editorChromeOpacity]);
+
+  const flushSave = useCallback(async () => {
+    if (!activeNoteId || !dirtyRef.current) return;
+    dirtyRef.current = false;
+    const updated = await upsertNoteContent(
+      activeNoteId,
+      latestContentRef.current
+    );
+    setNotes((prev) =>
+      [updated, ...prev.filter((item) => item.id !== updated.id)].sort(
+        (a, b) => b.updatedAt - a.updatedAt
+      )
+    );
+  }, [activeNoteId]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      if (lampSaveTimerRef.current) clearTimeout(lampSaveTimerRef.current);
+    };
+  }, []);
+
+  const handleOpenNote = useCallback((note: Note) => {
+    latestContentRef.current = note.content;
+    dirtyRef.current = false;
+    setActiveNoteId(note.id);
+    setEditorContent(note.content);
+    setIsSaving(false);
+    setIsEditorFocused(false);
+    setStageMode("editor");
+  }, []);
+
+  const handleCreateNote = useCallback(async () => {
+    const created = await createNote("");
+    setNotes((prev) => [created, ...prev]);
+    handleOpenNote(created);
+  }, [handleOpenNote]);
 
   const performDelete = useCallback(async (id: string) => {
     const updated = await deleteNoteById(id);
     setNotes(updated);
   }, []);
+
+  const handleSwipeDelete = useCallback(
+    (note: Note) => {
+      performDelete(note.id);
+    },
+    [performDelete]
+  );
 
   const handleDeletePrompt = useCallback(
     (note: Note) => {
@@ -99,321 +240,368 @@ export default function NotesDeskScreen() {
     [performDelete]
   );
 
-  const fontRegular = fontsLoaded ? TYPEWRITER_FONT_FAMILY : FALLBACK_MONO_FONT;
-  const fontBold = fontsLoaded ? TYPEWRITER_FONT_BOLD : FALLBACK_MONO_FONT;
+  const handleChangeText = useCallback(
+    (nextText: string) => {
+      setEditorContent(nextText);
+      latestContentRef.current = nextText;
+      dirtyRef.current = true;
+      setIsSaving(true);
+
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+
+      const targetId = activeNoteId;
+      saveTimerRef.current = setTimeout(async () => {
+        if (!targetId) return;
+        dirtyRef.current = false;
+        const updated = await upsertNoteContent(
+          targetId,
+          latestContentRef.current
+        );
+        setNotes((prev) =>
+          [updated, ...prev.filter((item) => item.id !== updated.id)].sort(
+            (a, b) => b.updatedAt - a.updatedAt
+          )
+        );
+        setIsSaving(false);
+      }, 220);
+    },
+    [activeNoteId]
+  );
+
+  const handleChangeLamp = useCallback((nextLamp: LampSettings) => {
+    setLamp(nextLamp);
+    if (lampSaveTimerRef.current) {
+      clearTimeout(lampSaveTimerRef.current);
+    }
+    lampSaveTimerRef.current = setTimeout(() => {
+      saveLampSettings(nextLamp).catch(() => {});
+    }, 180);
+  }, []);
+
+  const handleToggleHaptics = useCallback(() => {
+    const nextHaptics = !lamp.hapticsEnabled;
+    triggerControlHaptic(nextHaptics);
+    handleChangeLamp({ ...lamp, hapticsEnabled: nextHaptics });
+  }, [lamp, handleChangeLamp]);
+
+  const handleToggleSound = useCallback(() => {
+    const nextSound = !lamp.soundEnabled;
+    triggerControlHaptic(lamp.hapticsEnabled);
+    handleChangeLamp({ ...lamp, soundEnabled: nextSound });
+  }, [lamp, handleChangeLamp]);
+
+  const handleBackToHome = useCallback(async () => {
+    Keyboard.dismiss();
+    setIsEditorFocused(false);
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    await flushSave();
+    setIsSaving(false);
+    setStageMode("home");
+  }, [flushSave]);
+
+  useEffect(() => {
+    if (stageMode !== "editor") return;
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        handleBackToHome();
+        return true;
+      }
+    );
+    return () => subscription.remove();
+  }, [stageMode, handleBackToHome]);
+
+  const handleShare = useCallback(async () => {
+    try {
+      await Share.share({
+        message: latestContentRef.current,
+      });
+    } catch {
+      // User dismissed or share unavailable
+    }
+  }, []);
+
+  const handleDismissKeyboard = useCallback(() => {
+    Keyboard.dismiss();
+  }, []);
+
+  const editorChromeStyle = useAnimatedStyle(() => ({
+    opacity: editorChromeOpacity.value,
+  }));
+
+  const fontFamily = fontsLoaded ? TYPEWRITER_FONT_FAMILY : FALLBACK_MONO_FONT;
+  const charCountLabel =
+    editorContent.length <= PAGE_TARGET_CHARS
+      ? `${formatGroupedNumber(editorContent.length)} / ${formatGroupedNumber(PAGE_TARGET_CHARS)}`
+      : `${formatGroupedNumber(editorContent.length)} chars`;
+
+  const topHeaderHeight = insets.top + 52;
+  const controlsReserved = isEditorFocused ? 68 : 88 + insets.bottom;
+  const stageValue = stageMode === "editor" ? editorContent : onboardingText;
+  const isEditorActive = stageMode === "editor";
 
   return (
-    <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-      {/* Subtle warm overhead lamp glow */}
-      <View pointerEvents="none" style={styles.ambientHeaderGlow}>
-        <Svg width="100%" height={240}>
-          <Defs>
-            <RadialGradient
-              id="deskLamp"
-              cx="50%"
-              cy="12%"
-              rx="68%"
-              ry="78%"
-            >
-              <Stop offset="0%" stopColor="#F5E1AF" stopOpacity="0.22" />
-              <Stop offset="45%" stopColor="#9A855B" stopOpacity="0.08" />
-              <Stop offset="100%" stopColor="#141413" stopOpacity="0" />
-            </RadialGradient>
-          </Defs>
-          <Rect x="0" y="0" width="100%" height="240" fill="url(#deskLamp)" />
-        </Svg>
-      </View>
+    <View style={styles.root}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <View style={styles.flex}>
+          <PlatenPaperStage
+            value={stageValue}
+            onChangeText={handleChangeText}
+            lamp={lamp}
+            fontLoaded={fontsLoaded}
+            stageMode={stageMode}
+            noteKey={activeNoteId ?? "home"}
+            previewFocused={onboardingBent}
+            topInsetPadding={
+              stageMode === "onboarding"
+                ? Math.max(44, insets.top + 12)
+                : topHeaderHeight
+            }
+            bottomReservedHeight={isEditorActive ? controlsReserved : 0}
+            onFocusChange={setIsEditorFocused}
+            onSwipeBack={handleBackToHome}
+            homeContent={
+              <PlatenHomeSheet
+                notes={notes}
+                isLoaded={ready}
+                fontLoaded={fontsLoaded}
+                hapticsEnabled={lamp.hapticsEnabled}
+                onCreateNote={handleCreateNote}
+                onSelectNote={handleOpenNote}
+                onDeleteNote={handleDeletePrompt}
+                onSwipeDeleteNote={handleSwipeDelete}
+              />
+            }
+          />
 
-      {/* Top Desk Header */}
-      <View style={styles.header}>
-        <View>
-          <View style={styles.brandRow}>
-            <View style={styles.lampDot} />
-            <Text style={[styles.brandTitle, { fontFamily: fontBold }]}>
-              PLATEN
-            </Text>
-          </View>
-          <Text style={[styles.brandSub, { fontFamily: fontRegular }]}>
-            OFFLINE · SAVED ON DEVICE
-          </Text>
-        </View>
-
-        <Pressable
-          onPress={handleCreateSheet}
-          style={({ pressed }) => [
-            styles.newSheetButton,
-            pressed && styles.newSheetButtonPressed,
-          ]}
-        >
-          <Text style={[styles.newSheetPlus, { fontFamily: fontBold }]}>+</Text>
-          <Text style={[styles.newSheetText, { fontFamily: fontRegular }]}>
-            New Sheet
-          </Text>
-        </Pressable>
-      </View>
-
-      {/* Saved Sheets List */}
-      <FlatList
-        data={notes}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        ListEmptyComponent={
-          isLoaded ? (
+          {/* Optional tap-to-skip surface during onboarding */}
+          {stageMode === "onboarding" && (
             <Pressable
-              onPress={handleCreateSheet}
-              style={({ pressed }) => [
-                styles.emptyCard,
-                pressed && styles.cardPressed,
-              ]}
-            >
-              <View style={styles.emptyGlowDot} />
-              <Text style={[styles.emptyTitle, { fontFamily: fontBold }]}>
-                Blank Desk
-              </Text>
-              <Text style={[styles.emptyCopy, { fontFamily: fontRegular }]}>
-                Tap here to feed a fresh sheet into the platen and start typing
-                under the lamp.
-              </Text>
-            </Pressable>
-          ) : undefined
-        }
-        renderItem={({ item, index }) => {
-          const headline = getNoteHeadline(item.content);
-          const excerpt = getNoteExcerpt(item.content);
-          const charCount = formatGroupedNumber(item.content.length);
+              onPress={finishOnboarding}
+              accessible={false}
+              style={styles.onboardingSkipOverlay}
+            />
+          )}
 
-          return (
+          {/* Editor Floating Top Header */}
+          <Animated.View
+            pointerEvents={isEditorActive ? "box-none" : "none"}
+            style={[
+              styles.floatingTopBarWrap,
+              { paddingTop: insets.top + 8 },
+              editorChromeStyle,
+            ]}
+          >
             <Pressable
-              onPress={() => handleOpenNote(item.id)}
-              style={({ pressed }) => [
-                styles.noteCard,
-                index === 0 && styles.noteCardLatest,
-                pressed && styles.cardPressed,
-              ]}
+              onPress={handleDismissKeyboard}
+              accessible={false}
+              style={styles.floatingTopBar}
             >
-              <View style={styles.cardTopRow}>
-                <View style={styles.cardTitleWrap}>
-                  {index === 0 && <View style={styles.activeDot} />}
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.cardTitle, { fontFamily: fontBold }]}
-                  >
-                    {headline}
-                  </Text>
-                </View>
+              <Pressable
+                onPress={handleBackToHome}
+                hitSlop={12}
+                accessibilityLabel="Back to notes"
+                style={({ pressed }) => [
+                  styles.iconButton,
+                  pressed && styles.iconButtonPressed,
+                ]}
+              >
+                <Svg width={20} height={20} viewBox="0 0 24 24">
+                  <Path
+                    d="M19 12H5M11 6l-6 6 6 6"
+                    fill="none"
+                    stroke="#C4BEB0"
+                    strokeWidth={1.7}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              </Pressable>
+
+              <View style={styles.rightActions}>
+                {isSaving && <View style={styles.savingDot} />}
+                <Text style={[styles.counterText, { fontFamily }]}>
+                  {charCountLabel}
+                </Text>
 
                 <Pressable
-                  onPress={() => handleDeletePrompt(item)}
-                  hitSlop={10}
-                  accessibilityLabel={`Delete ${headline}`}
+                  onPress={handleToggleSound}
+                  hitSlop={8}
+                  accessibilityLabel="Toggle typewriter key sound"
                   style={({ pressed }) => [
-                    styles.deleteBtn,
-                    pressed && styles.deleteBtnPressed,
+                    styles.hapticsChip,
+                    !lamp.soundEnabled && styles.hapticsChipOff,
+                    pressed && styles.iconButtonPressed,
                   ]}
                 >
-                  <Text style={styles.deleteBtnText}>×</Text>
+                  <Text
+                    style={[
+                      styles.hapticsText,
+                      { fontFamily },
+                      !lamp.soundEnabled && styles.hapticsTextOff,
+                    ]}
+                  >
+                    {lamp.soundEnabled ? "SFX" : "SILENT"}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleToggleHaptics}
+                  hitSlop={8}
+                  accessibilityLabel="Toggle keystroke haptics"
+                  style={({ pressed }) => [
+                    styles.hapticsChip,
+                    !lamp.hapticsEnabled && styles.hapticsChipOff,
+                    pressed && styles.iconButtonPressed,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.hapticsText,
+                      { fontFamily },
+                      !lamp.hapticsEnabled && styles.hapticsTextOff,
+                    ]}
+                  >
+                    {lamp.hapticsEnabled ? "TAP" : "MUTE"}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleShare}
+                  hitSlop={10}
+                  accessibilityLabel="Share note"
+                  style={({ pressed }) => [
+                    styles.iconButton,
+                    pressed && styles.iconButtonPressed,
+                  ]}
+                >
+                  <Svg width={19} height={19} viewBox="0 0 24 24">
+                    <Path
+                      d="M12 3v12M7 8l5-5 5 5M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"
+                      fill="none"
+                      stroke="#C4BEB0"
+                      strokeWidth={1.6}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </Svg>
                 </Pressable>
               </View>
-
-              <Text
-                numberOfLines={2}
-                style={[styles.cardExcerpt, { fontFamily: fontRegular }]}
-              >
-                {excerpt}
-              </Text>
-
-              <View style={styles.cardMetaRow}>
-                <Text style={[styles.cardMeta, { fontFamily: fontRegular }]}>
-                  {formatRelativeDate(item.updatedAt)}
-                </Text>
-                <Text style={[styles.cardMeta, { fontFamily: fontRegular }]}>
-                  {charCount} {item.content.length === 1 ? "char" : "chars"}
-                </Text>
-              </View>
             </Pressable>
-          );
-        }}
-      />
-    </SafeAreaView>
+          </Animated.View>
+
+          {/* Bottom Lamp & Spread Controls (shown only on Editor) */}
+          <Animated.View
+            pointerEvents={isEditorActive ? "box-none" : "none"}
+            style={[
+              styles.bottomControlsAnchor,
+              {
+                paddingBottom: isEditorFocused ? 0 : Math.max(8, insets.bottom),
+              },
+              editorChromeStyle,
+            ]}
+          >
+            <PlatenControls
+              lamp={lamp}
+              onChangeLamp={handleChangeLamp}
+              fontLoaded={fontsLoaded}
+              floating={!isEditorFocused}
+            />
+          </Animated.View>
+        </View>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
     backgroundColor: "#141413",
   },
-  ambientHeaderGlow: {
+  flex: {
+    flex: 1,
+  },
+  onboardingSkipOverlay: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 30,
+  },
+  floatingTopBarWrap: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
-    height: 240,
+    zIndex: 20,
   },
-  header: {
+  floatingTopBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 20,
-    paddingTop: 14,
-    paddingBottom: 18,
-  },
-  brandRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  lampDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: "#F2C97D",
-    shadowColor: "#F5DFAA",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.9,
-    shadowRadius: 6,
-  },
-  brandTitle: {
-    fontSize: 18,
-    letterSpacing: 3.2,
-    color: "#EFE6D0",
-  },
-  brandSub: {
-    fontSize: 10,
-    letterSpacing: 1.4,
-    color: "#767268",
-    marginTop: 4,
-  },
-  newSheetButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: "#26231C",
-    borderWidth: 1,
-    borderColor: "rgba(245, 225, 174, 0.28)",
-    shadowColor: "#F5DFAA",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.14,
-    shadowRadius: 8,
-  },
-  newSheetButtonPressed: {
-    opacity: 0.8,
-    transform: [{ scale: 0.97 }],
-  },
-  newSheetPlus: {
-    fontSize: 15,
-    color: "#F5DFAA",
-    lineHeight: 16,
-  },
-  newSheetText: {
-    fontSize: 12.5,
-    color: "#EFE5CB",
-  },
-  listContent: {
     paddingHorizontal: 18,
-    paddingBottom: 32,
-    gap: 12,
-    flexGrow: 1,
+    paddingBottom: 10,
   },
-  noteCard: {
-    backgroundColor: "#1B1A17",
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderWidth: 1,
-    borderColor: "rgba(255, 245, 215, 0.08)",
+  iconButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  noteCardLatest: {
-    backgroundColor: "#201E19",
-    borderColor: "rgba(245, 223, 168, 0.22)",
+  iconButtonPressed: {
+    opacity: 0.65,
   },
-  cardPressed: {
-    opacity: 0.86,
-    transform: [{ scale: 0.99 }],
-  },
-  cardTopRow: {
+  rightActions: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
     gap: 10,
   },
-  cardTitleWrap: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  activeDot: {
+  savingDot: {
     width: 5,
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#E8BA6B",
+    backgroundColor: "#E8A64E",
   },
-  cardTitle: {
-    flex: 1,
-    fontSize: 15,
-    color: "#EDE4CC",
+  counterText: {
+    fontSize: 12,
+    color: "#B6B0A2",
   },
-  deleteBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(255, 255, 255, 0.04)",
-  },
-  deleteBtnPressed: {
-    backgroundColor: "rgba(255, 255, 255, 0.12)",
-  },
-  deleteBtnText: {
-    fontSize: 16,
-    lineHeight: 18,
-    color: "#7E7A70",
-  },
-  cardExcerpt: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: "#8D887C",
-    marginTop: 6,
-  },
-  cardMetaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginTop: 12,
-  },
-  cardMeta: {
-    fontSize: 10.5,
-    letterSpacing: 0.5,
-    color: "#636058",
-  },
-  emptyCard: {
-    marginTop: 28,
-    backgroundColor: "#1D1B17",
-    borderRadius: 16,
-    padding: 24,
-    borderWidth: 1,
-    borderColor: "rgba(245, 225, 174, 0.2)",
-    alignItems: "flex-start",
-    gap: 10,
-  },
-  emptyGlowDot: {
-    width: 8,
-    height: 8,
+  hapticsChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
     borderRadius: 4,
-    backgroundColor: "#F5DFAA",
+    borderWidth: 1,
+    borderColor: "rgba(245, 225, 174, 0.25)",
+    backgroundColor: "rgba(245, 225, 174, 0.08)",
   },
-  emptyTitle: {
-    fontSize: 16,
-    color: "#EFE6D0",
+  hapticsChipOff: {
+    borderColor: "rgba(255, 255, 255, 0.12)",
+    backgroundColor: "transparent",
   },
-  emptyCopy: {
-    fontSize: 13.5,
-    lineHeight: 21,
-    color: "#9C9688",
+  hapticsText: {
+    fontSize: 9,
+    letterSpacing: 0.8,
+    color: "#D3C5A2",
+  },
+  hapticsTextOff: {
+    color: "#7E796F",
+  },
+  bottomControlsAnchor: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 20,
   },
 });

@@ -4,6 +4,7 @@ import { DEFAULT_LAMP_SETTINGS, LampSettings, Note } from "@/types/note";
 const NOTES_STORAGE_KEY = "platen.offline.notes.v1";
 const SEEDED_STORAGE_KEY = "platen.offline.seeded.v1";
 const LAMP_SETTINGS_KEY = "platen.offline.lampSettings.v1";
+const ONBOARDING_SEEN_KEY = "platen.offline.onboardingSeen.v1";
 
 function createNoteId(): string {
   return `note_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -171,4 +172,20 @@ export function formatRelativeDate(timestamp: number): string {
     month: "short",
     day: "numeric",
   });
+}
+
+export async function hasSeenOnboarding(): Promise<boolean> {
+  try {
+    return (await AsyncStorage.getItem(ONBOARDING_SEEN_KEY)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export async function markOnboardingSeen(): Promise<void> {
+  try {
+    await AsyncStorage.setItem(ONBOARDING_SEEN_KEY, "1");
+  } catch {
+    // Ignore storage write errors
+  }
 }
