@@ -8,6 +8,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
+  LayoutChangeEvent,
   Platform,
   Pressable,
   Share,
@@ -50,6 +51,8 @@ export default function NoteEditorScreen() {
   const [loaded, setLoaded] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditorFocused, setIsEditorFocused] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [rootSizes, setRootSizes] = useState({ height: 0, maxHeight: 0 });
   const [lamp, setLamp] = useState<LampSettings>(DEFAULT_LAMP_SETTINGS);
 
   const latestContentRef = useRef("");
@@ -176,14 +179,47 @@ export default function NoteEditorScreen() {
       ? `${formatGroupedNumber(content.length)} / ${formatGroupedNumber(PAGE_TARGET_CHARS)}`
       : `${formatGroupedNumber(content.length)} chars`;
 
+  useEffect(() => {
+    const showEvt =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvt =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const subShow = Keyboard.addListener(showEvt, (event) => {
+      setKeyboardHeight(event.endCoordinates?.height ?? 0);
+    });
+    const subHide = Keyboard.addListener(hideEvt, () => {
+      setKeyboardHeight(0);
+    });
+
+    return () => {
+      subShow.remove();
+      subHide.remove();
+    };
+  }, []);
+
+  const handleRootLayout = useCallback((event: LayoutChangeEvent) => {
+    const { height } = event.nativeEvent.layout;
+    if (height > 0) {
+      setRootSizes((prev) => ({
+        height,
+        maxHeight: Math.max(prev.maxHeight, height),
+      }));
+    }
+  }, []);
+
   const topHeaderHeight = insets.top + 52;
   const controlsReserved = isEditorFocused ? 68 : 88 + insets.bottom;
+  const osShrankBy = Math.max(0, rootSizes.maxHeight - rootSizes.height);
+  const controlsKeyboardBottom = isEditorFocused
+    ? Math.max(0, keyboardHeight - osShrankBy)
+    : 0;
 
   return (
-    <View style={styles.root}>
+    <View style={styles.root} onLayout={handleRootLayout}>
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         {/* Full-Screen Platen Stage */}
         <View style={styles.flex}>
@@ -303,6 +339,7 @@ export default function NoteEditorScreen() {
             style={[
               styles.bottomControlsAnchor,
               {
+                bottom: controlsKeyboardBottom,
                 paddingBottom: isEditorFocused ? 0 : Math.max(8, insets.bottom),
               },
             ]}

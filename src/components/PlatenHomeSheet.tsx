@@ -237,9 +237,9 @@ const SwipeableSheetRow = React.memo(function SwipeableSheetRow({
     const isArmed = ratio >= DELETE_THRESHOLD_RATIO;
 
     return {
-      width: revealW,
       opacity: Math.min(1, revealW / 18),
       backgroundColor: isArmed ? "#E03A34" : "rgba(205, 52, 46, 0.88)",
+      transform: [{ translateX: width - revealW }],
     };
   });
 
@@ -251,6 +251,7 @@ const SwipeableSheetRow = React.memo(function SwipeableSheetRow({
     return {
       opacity: Math.min(1, Math.max(0, (revealW - 14) / 28)),
       transform: [
+        { translateX: (revealW - width) * 0.5 },
         {
           scale: withSpring(isArmed ? 1.14 : 0.94, {
             damping: 16,
@@ -679,7 +680,10 @@ export function PlatenHomeSheet({
         </Animated.View>
 
         <GestureDetector gesture={pullPanGesture}>
-          <Animated.View style={[styles.listSlideWrap, listPullAnimatedStyle]}>
+          <Animated.View
+            renderToHardwareTextureAndroid
+            style={[styles.listSlideWrap, listPullAnimatedStyle]}
+          >
             <GestureDetector gesture={nativeScrollGesture}>
               <FlatList
                 data={filteredNotes}
@@ -688,6 +692,10 @@ export function PlatenHomeSheet({
                 showsVerticalScrollIndicator={false}
                 bounces={false}
                 overScrollMode="never"
+                removeClippedSubviews={Platform.OS === "android"}
+                initialNumToRender={10}
+                maxToRenderPerBatch={8}
+                windowSize={7}
                 scrollEventThrottle={16}
                 onScroll={(e) => {
                   listScrollYSV.set(e.nativeEvent.contentOffset.y);
@@ -882,6 +890,7 @@ const styles = StyleSheet.create({
   deleteRevealWrap: {
     position: "absolute",
     top: 0,
+    left: 0,
     right: 0,
     bottom: 0,
     alignItems: "center",

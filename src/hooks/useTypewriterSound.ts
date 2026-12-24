@@ -7,7 +7,7 @@ const TYPE_SOUND_SOURCE = require("../../assets/type.mp3");
 const NEXT_SOUND_SOURCE = require("../../assets/next.mp3");
 
 const PLAYER_OPTIONS = {
-  updateInterval: 25,
+  updateInterval: 60,
   downloadFirst: true,
   keepAudioSessionActive: true,
 } as const;
@@ -174,18 +174,12 @@ export function useTypewriterSound(enabled = true) {
   const p1 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
   const p2 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
   const p3 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
-  const p4 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
-  const p5 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
 
   const n0 = useAudioPlayer(NEXT_SOUND_SOURCE, PLAYER_OPTIONS);
   const n1 = useAudioPlayer(NEXT_SOUND_SOURCE, PLAYER_OPTIONS);
-  const n2 = useAudioPlayer(NEXT_SOUND_SOURCE, PLAYER_OPTIONS);
 
-  const typePool = useMemo(
-    () => [p0, p1, p2, p3, p4, p5],
-    [p0, p1, p2, p3, p4, p5]
-  );
-  const nextPool = useMemo(() => [n0, n1, n2], [n0, n1, n2]);
+  const typePool = useMemo(() => [p0, p1, p2, p3], [p0, p1, p2, p3]);
+  const nextPool = useMemo(() => [n0, n1], [n0, n1]);
 
   const typeIndexRef = useRef(0);
   const nextIndexRef = useRef(0);

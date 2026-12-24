@@ -184,6 +184,13 @@ const BentLine = React.memo(function BentLine({
       lineIndex * LINE_HEIGHT +
       LINE_HEIGHT * 0.5 -
       scrollYSV.get();
+    if (screenY > pBottom + LINE_HEIGHT * 2 || screenY < -LINE_HEIGHT * 2) {
+      return {
+        opacity: 0,
+        transform: [{ translateY: 0 }, { scaleX: 1 }, { scaleY: 1 }],
+      };
+    }
+
     const shoulderY = pBottom * 0.68;
     const topY = f * maxTopYSV.get();
     const bendSpan = Math.max(24, shoulderY - topY);
@@ -288,6 +295,7 @@ export function PlatenPaperStage({
     height: 0,
     maxHeight: 0,
   });
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const hasInitializedBottomRef = useRef(false);
   const [measuredCharWidth, setMeasuredCharWidth] = useState(FONT_SIZE * 0.6);
   const [measuredHeightState, setMeasuredHeightState] = useState({
@@ -345,16 +353,20 @@ export function PlatenPaperStage({
   const backDragX = useSharedValue(0);
   const backSwipeArmedSV = useSharedValue(false);
 
+  const osShrankBy = Math.max(0, stageSize.maxHeight - stageSize.height);
+  const effectiveKeyboardOverlap = Math.max(0, keyboardHeight - osShrankBy);
+
   const restPaperBottom = isEditorMode
     ? Math.max(230, Math.round(stageSize.height * 0.52))
     : Math.max(240, Math.round(stageSize.height * 0.6));
   const activePaperBottom = Math.max(
-    220,
+    180,
     Math.min(
       stageSize.height -
+        effectiveKeyboardOverlap -
         bottomReservedHeight -
         (PLATEN_HEIGHT - PAPER_OVERLAP_INTO_PLATEN),
-      Math.max(280, stageSize.height * 0.72)
+      Math.max(240, stageSize.height * 0.72)
     )
   );
   const effectiveFocused = isEditorMode
@@ -589,6 +601,40 @@ export function PlatenPaperStage({
       scrollRef.current?.scrollTo({ y: targetY, animated: true });
     });
   }, []);
+
+  useEffect(() => {
+    const showEvt =
+      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvt =
+      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+
+    const subShow = Keyboard.addListener(showEvt, (event) => {
+      const nextH = event.endCoordinates?.height ?? 0;
+      setKeyboardHeight(nextH);
+      if (isFocusedRef.current) {
+        scrollToActiveLine(activeScrollLineRef.current);
+      }
+    });
+    const subHide = Keyboard.addListener(hideEvt, () => {
+      setKeyboardHeight(0);
+      if (Platform.OS === "android" && isFocusedRef.current) {
+        allowFocusRef.current = false;
+        inputRef.current?.blur();
+        setIsFocused(false);
+        onFocusChange?.(false);
+      }
+    });
+
+    return () => {
+      subShow.remove();
+      subHide.remove();
+    };
+  }, [onFocusChange, scrollToActiveLine]);
+
+  useEffect(() => {
+    if (!isFocused || keyboardHeight <= 0 || paperBottom <= 0) return;
+    scrollToActiveLine(activeScrollLineRef.current);
+  }, [isFocused, keyboardHeight, paperBottom, scrollToActiveLine]);
 
   const handleScrollViewContentSizeChange = useCallback(() => {
     if (!isFocusedRef.current || paperBottomRef.current <= 0) return;
@@ -1214,11 +1260,11 @@ export function PlatenPaperStage({
   const lampOriginY = lampCanvasH - 34;
 
   const upperMaskAnimatedStyle = useAnimatedStyle(() => ({
-    height: paperBottomSV.value,
+    transform: [{ translateY: paperBottomSV.value - lampCanvasH }],
   }));
 
   const platenBarAnimatedStyle = useAnimatedStyle(() => ({
-    top: paperBottomSV.value - PAPER_OVERLAP_INTO_PLATEN,
+    transform: [{ translateY: paperBottomSV.value }],
   }));
 
   const lampAnimatedStyle = useAnimatedStyle(() => ({
@@ -1282,16 +1328,21 @@ export function PlatenPaperStage({
     opacity: foldProgress.value,
   }));
 
+  const topOverlayVisibilityStyle = useAnimatedStyle(() => ({
+    opacity: foldProgress.value > 0.003 ? 1 : 0,
+  }));
+
   const stageWidth = stageSize.width;
   const animatedVoidMaskProps = useAnimatedProps(() => {
+    const f = foldProgress.value;
     const pBottom = paperBottomSV.value;
-    if (stageWidth <= 0 || pBottom <= 0) {
+    if (f <= 0.003 || stageWidth <= 0 || pBottom <= 0) {
       return { d: "" };
     }
     const innerD = buildBentPaperPathWorklet(
       stageWidth,
       pBottom,
-      foldProgress.value,
+      f,
       maxTopYSV.value
     );
     return {
@@ -1300,15 +1351,16 @@ export function PlatenPaperStage({
   }, [stageWidth]);
 
   const animatedPaperEdgeProps = useAnimatedProps(() => {
+    const f = foldProgress.value;
     const pBottom = paperBottomSV.value;
-    if (stageWidth <= 0 || pBottom <= 0) {
+    if (f <= 0.003 || stageWidth <= 0 || pBottom <= 0) {
       return { d: "" };
     }
     return {
       d: buildBentPaperPathWorklet(
         stageWidth,
         pBottom,
-        foldProgress.value,
+        f,
         maxTopYSV.value
       ),
     };
@@ -1431,14 +1483,19 @@ export function PlatenPaperStage({
             </View>
           </Pressable>
 
-          {/* Upper Lamp Light Layer (0 .. paperBottom) */}
+          {/* Upper Lamp Light Layer (GPU translated to paperBottom) */}
           <Animated.View
             pointerEvents="none"
-            style={[styles.upperStageMask, upperMaskAnimatedStyle]}
+            style={[
+              styles.upperStageMask,
+              { height: lampCanvasH },
+              upperMaskAnimatedStyle,
+            ]}
           >
             {/* Sliding Clean V-Shaped Warm Lamp Bloom */}
             <Animated.View
               pointerEvents="none"
+              renderToHardwareTextureAndroid
               style={[
                 styles.lampLayer,
                 { width: lampW, height: lampCanvasH },
@@ -1458,22 +1515,22 @@ export function PlatenPaperStage({
                     <Stop
                       offset="0%"
                       stopColor="#FFF6DC"
-                      stopOpacity={Math.min(1, 0.96 * intensityFactor)}
+                      stopOpacity={Math.min(0.86, 0.8 * intensityFactor)}
                     />
                     <Stop
                       offset="18%"
                       stopColor="#F2DFAC"
-                      stopOpacity={Math.min(0.95, 0.86 * intensityFactor)}
+                      stopOpacity={Math.min(0.76, 0.68 * intensityFactor)}
                     />
                     <Stop
                       offset="42%"
                       stopColor="#BBA67B"
-                      stopOpacity={Math.min(0.75, 0.62 * intensityFactor)}
+                      stopOpacity={Math.min(0.56, 0.46 * intensityFactor)}
                     />
                     <Stop
                       offset="72%"
                       stopColor="#5A503E"
-                      stopOpacity={Math.min(0.42, 0.28 * intensityFactor)}
+                      stopOpacity={Math.min(0.32, 0.22 * intensityFactor)}
                     />
                     <Stop offset="100%" stopColor={PAPER_TONE} stopOpacity="0" />
                   </RadialGradient>
@@ -1557,23 +1614,6 @@ export function PlatenPaperStage({
                 />
               </Svg>
             </Animated.View>
-
-            {/* Plain warm paper tooth overlay across the lit upper paper */}
-            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <Image
-                source={PAPER_TEXTURE_SOURCE}
-                contentFit="cover"
-                transition={0}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: stageSize.width,
-                  height: stageSize.maxHeight,
-                  opacity: 0.2,
-                }}
-              />
-            </View>
 
             {/* Subtle keystroke tungsten shimmer */}
             <Animated.View
@@ -1711,7 +1751,11 @@ export function PlatenPaperStage({
           {/* Top-Bent Paper Shading & Void Mask (clips upper edge above platen) */}
           <Animated.View
             pointerEvents="none"
-            style={[styles.topOverlayLayer, upperMaskAnimatedStyle]}
+            style={[
+              styles.topOverlayLayer,
+              { height: lampCanvasH },
+              topOverlayVisibilityStyle,
+            ]}
           >
             <Animated.View
               pointerEvents="none"
@@ -1763,6 +1807,7 @@ export function PlatenPaperStage({
           {/* Persistent Full-Width Platen Roller Bar + Draggable Capsule Carriage */}
           <Animated.View
             pointerEvents={isEditorMode ? "box-none" : "none"}
+            renderToHardwareTextureAndroid
             style={[styles.platenBarWrap, platenBarAnimatedStyle]}
           >
             <Svg pointerEvents="none" width={stageSize.width} height={PLATEN_HEIGHT}>
@@ -1923,10 +1968,14 @@ const styles = StyleSheet.create({
   bentLineText: {
     fontSize: FONT_SIZE,
     lineHeight: LINE_HEIGHT,
-    color: "rgba(26, 22, 17, 0.58)",
-    textShadowColor: "rgba(24, 20, 15, 0.12)",
-    textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 0.65,
+    color: "rgba(26, 22, 17, 0.6)",
+    ...(Platform.OS === "ios"
+      ? {
+          textShadowColor: "rgba(24, 20, 15, 0.12)",
+          textShadowOffset: { width: 0, height: 0 },
+          textShadowRadius: 0.65,
+        }
+      : null),
     includeFontPadding: false,
   },
   placeholderLineText: {
@@ -1949,6 +1998,7 @@ const styles = StyleSheet.create({
   },
   platenBarWrap: {
     position: "absolute",
+    top: -PAPER_OVERLAP_INTO_PLATEN,
     left: 0,
     right: 0,
     height: PLATEN_HEIGHT,
