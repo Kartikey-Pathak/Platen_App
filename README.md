@@ -1,56 +1,107 @@
-# Welcome to your Expo app 👋
+# Platen
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Offline, distraction-free paper-and-ink notes app built with **Expo SDK 58**, **React Native**, **Expo Router**, **NativeWind v4**, **React Native Reanimated 4**, and **React Native Gesture Handler**.
 
-## Get started
+Everything stays local on your device via `AsyncStorage` — no account or internet connection required.
 
-1. Install dependencies
+---
+
+## Android APK Downloads (EAS Build)
+
+| Build | Date | Status | Direct APK | EAS Build Page |
+| --- | --- | --- | --- | --- |
+| **Latest (Android Optimized & Keyboard Fix)** | 2026-12-24 | `FINISHED` | [Download APK](https://expo.dev/artifacts/eas/EiBEL8uNt4VR-xrZFGX2pG7d0soIHHsT3iySCUn3Tdg.apk) | [Build 695875fb](https://expo.dev/accounts/kartikey70/projects/platen/builds/695875fb-b634-4337-bd71-0412f90f1404) |
+| Initial Preview Release | 2026-12-23 | `FINISHED` | [Download APK](https://expo.dev/artifacts/eas/bYrTEtTMm-kUYDWECXg62jJTUw5Jvg8nYMNH6auzECY.apk) | [Build b13a18d2](https://expo.dev/accounts/kartikey70/projects/platen/builds/b13a18d2-227e-4330-be47-48e2f6555085) |
+
+---
+
+## Key Features
+
+- **Offline-Only Storage**: Notes and lamp/audio/haptics settings are saved locally with `@react-native-async-storage/async-storage`.
+- **Persistent Center Console**: The platen roller bar, capsule carriage, T-hammer, warm V-lamp bloom, and plain textured cotton paper (`assets/paper-texture.jpg`) stay anchored across Welcome, Home, and Note Editing.
+- **Launch Welcome Sequence**: Opens with an automated typewriter welcome (`"Welcome to your space."`) without popping the keyboard, then transitions smoothly to the Home desk (tap anywhere to skip).
+- **Home Desk (`PLATEN`)**:
+  - Numbered sheets (`001`, `002`, ...) displayed directly on textured paper, scrolling smoothly behind the center console.
+  - Inline search filter and a circular `+` new-sheet button with scale, opacity, and haptic press feedback.
+  - **Pull Down to Create**: Dragging down from the top reveals a downward arrow and filling circle; pulling past `30%` fills the circle with warm cream `#F5DFAA` and opens a fresh sheet on release.
+  - **Swipe Left to Delete**: Dragging a sheet left reveals an expanding bright red trash panel; dragging past `40%` commits deletion with subtle haptics and collapse animation.
+- **Typewriter Writing Stage**:
+  - Smooth top-bent paper fold while typing (`BentLine` perspective curve) that flattens back to full screen when scrolling.
+  - Drag the center capsule carriage horizontally along the bar to scrub the cursor with tactile haptics.
+  - Zero-latency `expo-audio` playback for keystrokes (`assets/type.mp3`) and Enter line returns (`assets/next.mp3`), toggleable via `SFX`/`SILENT` alongside `TAP`/`MUTE` haptics.
+  - Adjustable warm lamp `LIGHT`, `SPREAD`, and `REACH` controls (`PlatenControls`).
+  - Dragging vertically enters Scrolling Mode (dismissing the keyboard cleanly until you tap a line/column to resume typing); dragging left-to-right returns smoothly to the Home desk.
+  - Share any sheet via the native share dialog.
+
+---
+
+## Tech Stack
+
+- **Framework**: Expo `~58.1.4` / React Native `0.88.2` / React `19.3.0`
+- **Navigation**: `expo-router` (`~58.1.1`)
+- **Styling**: `nativewind` (`4.2.7`) + `tailwindcss` (`^3.4.17`) + `@expo-google-fonts/courier-prime`
+- **Animation & Gestures**: `react-native-reanimated` (`4.7.1`), `react-native-gesture-handler` (`~3.3.0`), `react-native-worklets`, `react-native-svg`
+- **Media & Device**: `expo-audio`, `expo-haptics`, `expo-image`, `expo-asset`, `@react-native-async-storage/async-storage`
+
+---
+
+## Project Structure
+
+```text
+├── app.json                         # App identity (Platen), icons, splash, Android resize mode
+├── eas.json                         # EAS Build profiles (APK output for development/preview/production)
+├── assets/
+│   ├── icon.png                     # Source Platen app icon artwork
+│   ├── paper-texture.jpg            # Warm matte typewriter paper texture
+│   ├── type.mp3                     # Keystroke sound effect
+│   ├── next.mp3                     # Enter / carriage return sound effect
+│   └── images/                      # Generated launcher, adaptive foreground, and splash assets
+└── src/
+    ├── app/
+    │   ├── _layout.tsx              # Root GestureHandler + SafeArea + Courier Prime font loader
+    │   ├── index.tsx                # Unified Platen workspace (Onboarding -> Home -> Editor)
+    │   └── note/[id].tsx            # Direct note route fallback
+    ├── components/
+    │   ├── PlatenPaperStage.tsx     # Persistent textured paper, V-lamp, bent text & platen bar
+    │   ├── PlatenHomeSheet.tsx      # Paper-ink Home list, pull-down new sheet & swipe-to-delete
+    │   └── PlatenControls.tsx       # LIGHT, SPREAD, REACH sliders and lamp brightness dial
+    ├── hooks/
+    │   └── useTypewriterSound.ts    # Native Expo Audio pool & Web Audio keystroke sound engine
+    ├── storage/
+    │   └── notes-store.ts           # Offline AsyncStorage persistence for notes & lamp settings
+    ├── types/
+    │   └── note.ts                  # Note & LampSettings types and defaults
+    └── utils/
+        └── typewriter.ts            # Line wrapping, cursor layout, typography & haptic helpers
+```
+
+---
+
+## Getting Started
+
+1. **Install dependencies**
 
    ```bash
    npm install
    ```
 
-2. Start the app
+2. **Start the development server**
 
    ```bash
    npx expo start
    ```
 
-In the output, you'll find options to open the app in a
+3. **Lint & Typecheck**
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+   ```bash
+   npx expo lint
+   npx tsc --noEmit
+   npx expo-doctor
+   ```
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+4. **Build an Android APK with EAS**
 
-## Get a fresh project
+   ```bash
+   npx eas-cli@latest build --platform android --profile preview
+   ```
 
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
-
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
