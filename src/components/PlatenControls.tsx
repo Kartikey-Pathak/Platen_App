@@ -90,6 +90,7 @@ function TickSlider({
         onLayout={handleTrackLayout}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
+        onResponderTerminationRequest={() => false}
         onResponderGrant={handleResponder}
         onResponderMove={handleResponder}
         style={styles.trackArea}

@@ -28,8 +28,10 @@ import {
 } from "react-native-gesture-handler";
 import Animated, {
   Easing,
+  KeyboardState,
   SharedValue,
   useAnimatedProps,
+  useAnimatedReaction,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
@@ -71,6 +73,8 @@ interface PlatenPaperStageProps {
   topInsetPadding?: number;
   bottomReservedHeight?: number;
   onFocusChange?: (focused: boolean) => void;
+  keyboardHeightSV?: SharedValue<number>;
+  keyboardStateSV?: SharedValue<KeyboardState>;
   stageMode?: PlatenStageMode;
   noteKey?: string;
   homeContent?: React.ReactNode;
@@ -237,6 +241,266 @@ const BentLine = React.memo(function BentLine({
   );
 });
 
+const MemoBackdropPaper = React.memo(function MemoBackdropPaper({
+  width,
+  height,
+}: {
+  width: number;
+  height: number;
+}) {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Image
+        source={PAPER_TEXTURE_SOURCE}
+        contentFit="cover"
+        transition={0}
+        style={[styles.paperTextureImage, { opacity: 0.92 }]}
+      />
+      <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
+        <Defs>
+          <LinearGradient
+            id="fullDeskVignette"
+            x1="0"
+            y1="0"
+            x2="0"
+            y2={height}
+            gradientUnits="userSpaceOnUse"
+          >
+            <Stop offset="0%" stopColor="#2A251F" stopOpacity={0.34} />
+            <Stop offset="48%" stopColor={PAPER_TONE} stopOpacity={0.08} />
+            <Stop offset="100%" stopColor="#24201A" stopOpacity={0.42} />
+          </LinearGradient>
+        </Defs>
+        <Rect
+          x={0}
+          y={0}
+          width={width}
+          height={height}
+          fill="url(#fullDeskVignette)"
+        />
+      </Svg>
+    </View>
+  );
+});
+
+const MemoLampSvg = React.memo(function MemoLampSvg({
+  lampW,
+  lampCanvasH,
+  lampCx,
+  lampOriginY,
+  stageWidth,
+  intensity,
+  spread,
+  reach,
+}: {
+  lampW: number;
+  lampCanvasH: number;
+  lampCx: number;
+  lampOriginY: number;
+  stageWidth: number;
+  intensity: LampSettings["intensity"];
+  spread: number;
+  reach: number;
+}) {
+  const intensityFactor = getIntensityFactor(intensity);
+  const reachScale = reach / 210;
+  const halfAngleRad = Math.min(
+    Math.PI * 0.44,
+    Math.max(0.28, ((spread / 2) * Math.PI) / 180)
+  );
+  const sinA = Math.sin(halfAngleRad);
+  const cosA = Math.cos(halfAngleRad);
+  const feather = 72;
+  const apexOffset = 14;
+  const oy = lampOriginY + 12;
+
+  const rOriginX = lampCx + apexOffset;
+  const rS = { x: rOriginX - cosA * 10, y: oy - sinA * 10 };
+  const rE = { x: rOriginX + cosA * feather, y: oy + sinA * feather };
+
+  const lOriginX = lampCx - apexOffset;
+  const lS = { x: lOriginX + cosA * 10, y: oy - sinA * 10 };
+  const lE = { x: lOriginX - cosA * feather, y: oy + sinA * feather };
+
+  return (
+    <Svg width={lampW} height={lampCanvasH}>
+      <Defs>
+        <RadialGradient
+          id="lampRadialBloom"
+          cx={lampCx}
+          cy={lampOriginY - 12}
+          rx={Math.max(240, stageWidth * 0.7 * reachScale)}
+          ry={Math.max(230, lampCanvasH * 0.96 * reachScale)}
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop
+            offset="0%"
+            stopColor="#FFF6DC"
+            stopOpacity={Math.min(0.86, 0.8 * intensityFactor)}
+          />
+          <Stop
+            offset="18%"
+            stopColor="#F2DFAC"
+            stopOpacity={Math.min(0.76, 0.68 * intensityFactor)}
+          />
+          <Stop
+            offset="42%"
+            stopColor="#BBA67B"
+            stopOpacity={Math.min(0.56, 0.46 * intensityFactor)}
+          />
+          <Stop
+            offset="72%"
+            stopColor="#5A503E"
+            stopOpacity={Math.min(0.32, 0.22 * intensityFactor)}
+          />
+          <Stop offset="100%" stopColor={PAPER_TONE} stopOpacity="0" />
+        </RadialGradient>
+
+        <LinearGradient
+          id="leftVShadow"
+          x1={lS.x}
+          y1={lS.y}
+          x2={lE.x}
+          y2={lE.y}
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop offset="0%" stopColor="#26241F" stopOpacity="0" />
+          <Stop offset="48%" stopColor="#26241F" stopOpacity="0.46" />
+          <Stop offset="100%" stopColor="#26241F" stopOpacity="0.88" />
+        </LinearGradient>
+
+        <LinearGradient
+          id="rightVShadow"
+          x1={rS.x}
+          y1={rS.y}
+          x2={rE.x}
+          y2={rE.y}
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop offset="0%" stopColor="#26241F" stopOpacity="0" />
+          <Stop offset="48%" stopColor="#26241F" stopOpacity="0.46" />
+          <Stop offset="100%" stopColor="#26241F" stopOpacity="0.88" />
+        </LinearGradient>
+
+        <RadialGradient
+          id="typingCoreGlow"
+          cx={lampCx}
+          cy={lampOriginY - 10}
+          r={64}
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop
+            offset="0%"
+            stopColor="#FFF9E8"
+            stopOpacity={Math.min(0.9, 0.74 * intensityFactor)}
+          />
+          <Stop
+            offset="60%"
+            stopColor="#F5E1B0"
+            stopOpacity={Math.min(0.42, 0.3 * intensityFactor)}
+          />
+          <Stop offset="100%" stopColor="#F5E1B0" stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+
+      <Rect
+        x={0}
+        y={0}
+        width={lampW}
+        height={lampCanvasH}
+        fill="url(#lampRadialBloom)"
+      />
+      <Rect
+        x={0}
+        y={0}
+        width={lampCx}
+        height={lampCanvasH}
+        fill="url(#leftVShadow)"
+      />
+      <Rect
+        x={lampCx}
+        y={0}
+        width={lampW - lampCx}
+        height={lampCanvasH}
+        fill="url(#rightVShadow)"
+      />
+      <Rect
+        x={0}
+        y={0}
+        width={lampW}
+        height={lampCanvasH}
+        fill="url(#typingCoreGlow)"
+      />
+    </Svg>
+  );
+});
+
+const MemoFlareSvg = React.memo(function MemoFlareSvg() {
+  return (
+    <Svg width={108} height={84}>
+      <Defs>
+        <RadialGradient
+          id="flareGrad"
+          cx="54"
+          cy="42"
+          rx="54"
+          ry="42"
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop offset="0%" stopColor="#FFF8E2" stopOpacity="0.8" />
+          <Stop offset="60%" stopColor="#F4DEA8" stopOpacity="0.25" />
+          <Stop offset="100%" stopColor="#F4DEA8" stopOpacity="0" />
+        </RadialGradient>
+      </Defs>
+      <Rect x={0} y={0} width={108} height={84} fill="url(#flareGrad)" />
+    </Svg>
+  );
+});
+
+const MemoPlatenRollerSvg = React.memo(function MemoPlatenRollerSvg({
+  stageWidth,
+}: {
+  stageWidth: number;
+}) {
+  return (
+    <Svg pointerEvents="none" width={stageWidth} height={PLATEN_HEIGHT}>
+      <Defs>
+        <LinearGradient
+          id="rollerMetal"
+          x1="0"
+          y1="14"
+          x2="0"
+          y2="34"
+          gradientUnits="userSpaceOnUse"
+        >
+          <Stop offset="0%" stopColor="#1D1C19" />
+          <Stop offset="26%" stopColor="#43413B" />
+          <Stop offset="58%" stopColor="#1D1C19" />
+          <Stop offset="100%" stopColor="#0D0D0C" />
+        </LinearGradient>
+      </Defs>
+
+      <Rect x={0} y={15} width={stageWidth} height={18} fill="url(#rollerMetal)" />
+      <Rect
+        x={0}
+        y={15}
+        width={stageWidth}
+        height={1}
+        fill="rgba(255, 240, 200, 0.14)"
+      />
+      <Rect x={8} y={12} width={16} height={24} rx={3} fill="#141413" />
+      <Rect
+        x={stageWidth - 24}
+        y={12}
+        width={16}
+        height={24}
+        rx={3}
+        fill="#141413"
+      />
+    </Svg>
+  );
+});
+
 export function PlatenPaperStage({
   value,
   onChangeText,
@@ -245,6 +509,8 @@ export function PlatenPaperStage({
   topInsetPadding = 64,
   bottomReservedHeight = 72,
   onFocusChange,
+  keyboardHeightSV,
+  keyboardStateSV,
   stageMode,
   noteKey = "default",
   homeContent,
@@ -296,7 +562,13 @@ export function PlatenPaperStage({
     maxHeight: 0,
   });
   const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const [lastKnownKbHeight, setLastKnownKbHeight] = useState(0);
+  const [estimatePendingKb, setEstimatePendingKb] = useState(false);
   const hasInitializedBottomRef = useRef(false);
+  const fallbackKbHeightSV = useSharedValue(0);
+  const fallbackKbStateSV = useSharedValue<KeyboardState>(KeyboardState.UNKNOWN);
+  const activeKbHeightSV = keyboardHeightSV ?? fallbackKbHeightSV;
+  const activeKbStateSV = keyboardStateSV ?? fallbackKbStateSV;
   const [measuredCharWidth, setMeasuredCharWidth] = useState(FONT_SIZE * 0.6);
   const [measuredHeightState, setMeasuredHeightState] = useState({
     key: noteKey,
@@ -354,7 +626,15 @@ export function PlatenPaperStage({
   const backSwipeArmedSV = useSharedValue(false);
 
   const osShrankBy = Math.max(0, stageSize.maxHeight - stageSize.height);
-  const effectiveKeyboardOverlap = Math.max(0, keyboardHeight - osShrankBy);
+  const rawKbForPaper =
+    keyboardHeight > 0
+      ? keyboardHeight
+      : isEditorMode && isFocused && estimatePendingKb
+        ? lastKnownKbHeight > 80
+          ? lastKnownKbHeight
+          : Math.round(stageSize.maxHeight * 0.35)
+        : 0;
+  const effectiveKeyboardOverlap = Math.max(0, rawKbForPaper - osShrankBy);
 
   const restPaperBottom = isEditorMode
     ? Math.max(230, Math.round(stageSize.height * 0.52))
@@ -603,6 +883,67 @@ export function PlatenPaperStage({
   }, []);
 
   useEffect(() => {
+    if (!isEditorMode || !isFocused || keyboardHeight > 0) return;
+    const timer = setTimeout(() => {
+      setEstimatePendingKb(false);
+    }, 550);
+    return () => clearTimeout(timer);
+  }, [isEditorMode, isFocused, keyboardHeight]);
+
+  const syncSettledKeyboardHeight = useCallback(
+    (nextH: number) => {
+      if (nextH > 80) {
+        setLastKnownKbHeight((prev) => (Math.abs(prev - nextH) > 2 ? nextH : prev));
+      }
+      if (nextH > 0) {
+        setEstimatePendingKb(false);
+      }
+      setKeyboardHeight((prev) => (Math.abs(prev - nextH) > 2 ? nextH : prev));
+      if (nextH > 0 && isFocusedRef.current) {
+        scrollToActiveLine(activeScrollLineRef.current);
+      }
+    },
+    [scrollToActiveLine]
+  );
+
+  const handleAnimatedKeyboardClosed = useCallback(() => {
+    setEstimatePendingKb(false);
+    setKeyboardHeight(0);
+    if (Platform.OS === "android" && isFocusedRef.current) {
+      allowFocusRef.current = false;
+      inputRef.current?.blur();
+      setIsFocused(false);
+      onFocusChange?.(false);
+    }
+  }, [onFocusChange]);
+
+  useAnimatedReaction(
+    () => ({
+      state: activeKbStateSV.value,
+      height: Math.round(activeKbHeightSV.value),
+    }),
+    (curr, prev) => {
+      if (curr.state === KeyboardState.OPEN && curr.height > 0) {
+        if (
+          !prev ||
+          prev.state !== KeyboardState.OPEN ||
+          Math.abs(prev.height - curr.height) > 2
+        ) {
+          scheduleOnRN(syncSettledKeyboardHeight, curr.height);
+        }
+      } else if (
+        curr.state === KeyboardState.CLOSED &&
+        prev != null &&
+        prev.state !== KeyboardState.CLOSED &&
+        prev.state !== KeyboardState.UNKNOWN
+      ) {
+        scheduleOnRN(handleAnimatedKeyboardClosed);
+      }
+    }
+  );
+
+  useEffect(() => {
+    if (keyboardHeightSV) return;
     const showEvt =
       Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvt =
@@ -610,6 +951,12 @@ export function PlatenPaperStage({
 
     const subShow = Keyboard.addListener(showEvt, (event) => {
       const nextH = event.endCoordinates?.height ?? 0;
+      if (nextH > 80) {
+        setLastKnownKbHeight((prev) => (Math.abs(prev - nextH) > 2 ? nextH : prev));
+      }
+      if (nextH > 0) {
+        setEstimatePendingKb(false);
+      }
       setKeyboardHeight(nextH);
       if (isFocusedRef.current) {
         scrollToActiveLine(activeScrollLineRef.current);
@@ -629,7 +976,15 @@ export function PlatenPaperStage({
       subShow.remove();
       subHide.remove();
     };
-  }, [onFocusChange, scrollToActiveLine]);
+  }, [keyboardHeightSV, onFocusChange, scrollToActiveLine]);
+
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const subHide = Keyboard.addListener("keyboardDidHide", () => {
+      handleAnimatedKeyboardClosed();
+    });
+    return () => subHide.remove();
+  }, [handleAnimatedKeyboardClosed]);
 
   useEffect(() => {
     if (!isFocused || keyboardHeight <= 0 || paperBottom <= 0) return;
@@ -863,6 +1218,9 @@ export function PlatenPaperStage({
       };
       activeScrollLineRef.current = activeScrollLine;
       allowFocusRef.current = true;
+      if (keyboardHeight <= 0) {
+        setEstimatePendingKb(true);
+      }
       setIsFocused(true);
       onFocusChange?.(true);
       inputRef.current?.focus();
@@ -883,6 +1241,7 @@ export function PlatenPaperStage({
       minCarriageX,
       maxCarriageX,
       carriageX,
+      keyboardHeight,
       onFocusChange,
       setCursorIndex,
     ]
@@ -1182,6 +1541,7 @@ export function PlatenPaperStage({
 
       if (isFocused && (viewportY < maxTopY || viewportY > paperBottom + 16)) {
         allowFocusRef.current = false;
+        setEstimatePendingKb(false);
         setIsFocused(false);
         onFocusChange?.(false);
         inputRef.current?.blur();
@@ -1214,6 +1574,9 @@ export function PlatenPaperStage({
       setCursorIndex(tappedIdx);
 
       allowFocusRef.current = true;
+      if (keyboardHeight <= 0) {
+        setEstimatePendingKb(true);
+      }
       setIsFocused(true);
       onFocusChange?.(true);
       inputRef.current?.focus();
@@ -1232,6 +1595,7 @@ export function PlatenPaperStage({
       didScrollMovedSV,
       isEditorMode,
       isFocused,
+      keyboardHeight,
       maxCols,
       maxTopY,
       measuredCharWidth,
@@ -1366,43 +1730,6 @@ export function PlatenPaperStage({
     };
   }, [stageWidth]);
 
-  const intensityFactor = getIntensityFactor(lamp.intensity);
-  const reachScale = lamp.reach / 210;
-  const halfAngleRad = Math.min(
-    Math.PI * 0.44,
-    Math.max(0.28, ((lamp.spread / 2) * Math.PI) / 180)
-  );
-
-  const vGeometry = useMemo(() => {
-    const sinA = Math.sin(halfAngleRad);
-    const cosA = Math.cos(halfAngleRad);
-    const feather = 72;
-    const apexOffset = 14;
-    const oy = lampOriginY + 12;
-
-    const rOriginX = lampCx + apexOffset;
-    const rS = {
-      x: rOriginX - cosA * 10,
-      y: oy - sinA * 10,
-    };
-    const rE = {
-      x: rOriginX + cosA * feather,
-      y: oy + sinA * feather,
-    };
-
-    const lOriginX = lampCx - apexOffset;
-    const lS = {
-      x: lOriginX + cosA * 10,
-      y: oy - sinA * 10,
-    };
-    const lE = {
-      x: lOriginX - cosA * feather,
-      y: oy + sinA * feather,
-    };
-
-    return { rS, rE, lS, lE };
-  }, [halfAngleRad, lampCx, lampOriginY]);
-
   const activeTextStyle = useMemo(
     () => [
       styles.textInput,
@@ -1446,41 +1773,10 @@ export function PlatenPaperStage({
             pointerEvents={isEditorMode ? "auto" : "none"}
             style={styles.fullBackdrop}
           >
-            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              <Image
-                source={PAPER_TEXTURE_SOURCE}
-                contentFit="cover"
-                transition={0}
-                style={[styles.paperTextureImage, { opacity: 0.92 }]}
-              />
-              <Svg
-                width={stageSize.width}
-                height={stageSize.height}
-                style={StyleSheet.absoluteFill}
-              >
-                <Defs>
-                  <LinearGradient
-                    id="fullDeskVignette"
-                    x1="0"
-                    y1="0"
-                    x2="0"
-                    y2={stageSize.height}
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0%" stopColor="#2A251F" stopOpacity={0.34} />
-                    <Stop offset="48%" stopColor={PAPER_TONE} stopOpacity={0.08} />
-                    <Stop offset="100%" stopColor="#24201A" stopOpacity={0.42} />
-                  </LinearGradient>
-                </Defs>
-                <Rect
-                  x={0}
-                  y={0}
-                  width={stageSize.width}
-                  height={stageSize.height}
-                  fill="url(#fullDeskVignette)"
-                />
-              </Svg>
-            </View>
+            <MemoBackdropPaper
+              width={stageSize.width}
+              height={stageSize.maxHeight}
+            />
           </Pressable>
 
           {/* Upper Lamp Light Layer (GPU translated to paperBottom) */}
@@ -1502,117 +1798,16 @@ export function PlatenPaperStage({
                 lampAnimatedStyle,
               ]}
             >
-              <Svg width={lampW} height={lampCanvasH}>
-                <Defs>
-                  <RadialGradient
-                    id="lampRadialBloom"
-                    cx={lampCx}
-                    cy={lampOriginY - 12}
-                    rx={Math.max(240, stageSize.width * 0.7 * reachScale)}
-                    ry={Math.max(230, lampCanvasH * 0.96 * reachScale)}
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop
-                      offset="0%"
-                      stopColor="#FFF6DC"
-                      stopOpacity={Math.min(0.86, 0.8 * intensityFactor)}
-                    />
-                    <Stop
-                      offset="18%"
-                      stopColor="#F2DFAC"
-                      stopOpacity={Math.min(0.76, 0.68 * intensityFactor)}
-                    />
-                    <Stop
-                      offset="42%"
-                      stopColor="#BBA67B"
-                      stopOpacity={Math.min(0.56, 0.46 * intensityFactor)}
-                    />
-                    <Stop
-                      offset="72%"
-                      stopColor="#5A503E"
-                      stopOpacity={Math.min(0.32, 0.22 * intensityFactor)}
-                    />
-                    <Stop offset="100%" stopColor={PAPER_TONE} stopOpacity="0" />
-                  </RadialGradient>
-
-                  <LinearGradient
-                    id="leftVShadow"
-                    x1={vGeometry.lS.x}
-                    y1={vGeometry.lS.y}
-                    x2={vGeometry.lE.x}
-                    y2={vGeometry.lE.y}
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0%" stopColor="#26241F" stopOpacity="0" />
-                    <Stop offset="48%" stopColor="#26241F" stopOpacity="0.46" />
-                    <Stop offset="100%" stopColor="#26241F" stopOpacity="0.88" />
-                  </LinearGradient>
-
-                  <LinearGradient
-                    id="rightVShadow"
-                    x1={vGeometry.rS.x}
-                    y1={vGeometry.rS.y}
-                    x2={vGeometry.rE.x}
-                    y2={vGeometry.rE.y}
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0%" stopColor="#26241F" stopOpacity="0" />
-                    <Stop offset="48%" stopColor="#26241F" stopOpacity="0.46" />
-                    <Stop offset="100%" stopColor="#26241F" stopOpacity="0.88" />
-                  </LinearGradient>
-
-                  <RadialGradient
-                    id="typingCoreGlow"
-                    cx={lampCx}
-                    cy={lampOriginY - 10}
-                    r={64}
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop
-                      offset="0%"
-                      stopColor="#FFF9E8"
-                      stopOpacity={Math.min(0.9, 0.74 * intensityFactor)}
-                    />
-                    <Stop
-                      offset="60%"
-                      stopColor="#F5E1B0"
-                      stopOpacity={Math.min(0.42, 0.3 * intensityFactor)}
-                    />
-                    <Stop offset="100%" stopColor="#F5E1B0" stopOpacity="0" />
-                  </RadialGradient>
-                </Defs>
-
-                <Rect
-                  x={0}
-                  y={0}
-                  width={lampW}
-                  height={lampCanvasH}
-                  fill="url(#lampRadialBloom)"
-                />
-
-                <Rect
-                  x={0}
-                  y={0}
-                  width={lampCx}
-                  height={lampCanvasH}
-                  fill="url(#leftVShadow)"
-                />
-                <Rect
-                  x={lampCx}
-                  y={0}
-                  width={lampW - lampCx}
-                  height={lampCanvasH}
-                  fill="url(#rightVShadow)"
-                />
-
-                <Rect
-                  x={0}
-                  y={0}
-                  width={lampW}
-                  height={lampCanvasH}
-                  fill="url(#typingCoreGlow)"
-                />
-              </Svg>
+              <MemoLampSvg
+                lampW={lampW}
+                lampCanvasH={lampCanvasH}
+                lampCx={lampCx}
+                lampOriginY={lampOriginY}
+                stageWidth={stageSize.width}
+                intensity={lamp.intensity}
+                spread={lamp.spread}
+                reach={lamp.reach}
+              />
             </Animated.View>
 
             {/* Subtle keystroke tungsten shimmer */}
@@ -1620,23 +1815,7 @@ export function PlatenPaperStage({
               pointerEvents="none"
               style={[styles.flareSpot, { bottom: 6 }, flareAnimatedStyle]}
             >
-              <Svg width={108} height={84}>
-                <Defs>
-                  <RadialGradient
-                    id="flareGrad"
-                    cx="54"
-                    cy="42"
-                    rx="54"
-                    ry="42"
-                    gradientUnits="userSpaceOnUse"
-                  >
-                    <Stop offset="0%" stopColor="#FFF8E2" stopOpacity="0.8" />
-                    <Stop offset="60%" stopColor="#F4DEA8" stopOpacity="0.25" />
-                    <Stop offset="100%" stopColor="#F4DEA8" stopOpacity="0" />
-                  </RadialGradient>
-                </Defs>
-                <Rect x={0} y={0} width={108} height={84} fill="url(#flareGrad)" />
-              </Svg>
+              <MemoFlareSvg />
             </Animated.View>
 
             {/* Quiet resting prompt when sheet is empty */}
@@ -1810,48 +1989,7 @@ export function PlatenPaperStage({
             renderToHardwareTextureAndroid
             style={[styles.platenBarWrap, platenBarAnimatedStyle]}
           >
-            <Svg pointerEvents="none" width={stageSize.width} height={PLATEN_HEIGHT}>
-              <Defs>
-                <LinearGradient
-                  id="rollerMetal"
-                  x1="0"
-                  y1="14"
-                  x2="0"
-                  y2="34"
-                  gradientUnits="userSpaceOnUse"
-                >
-                  <Stop offset="0%" stopColor="#1D1C19" />
-                  <Stop offset="26%" stopColor="#43413B" />
-                  <Stop offset="58%" stopColor="#1D1C19" />
-                  <Stop offset="100%" stopColor="#0D0D0C" />
-                </LinearGradient>
-              </Defs>
-
-              <Rect
-                x={0}
-                y={15}
-                width={stageSize.width}
-                height={18}
-                fill="url(#rollerMetal)"
-              />
-              <Rect
-                x={0}
-                y={15}
-                width={stageSize.width}
-                height={1}
-                fill="rgba(255, 240, 200, 0.14)"
-              />
-
-              <Rect x={8} y={12} width={16} height={24} rx={3} fill="#141413" />
-              <Rect
-                x={stageSize.width - 24}
-                y={12}
-                width={16}
-                height={24}
-                rx={3}
-                fill="#141413"
-              />
-            </Svg>
+            <MemoPlatenRollerSvg stageWidth={stageSize.width} />
 
             <GestureDetector gesture={carriagePanGesture}>
               <Animated.View style={[styles.carriageHitArea, carriageAnimatedStyle]}>

@@ -7,19 +7,22 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Keyboard,
-  KeyboardAvoidingView,
   LayoutChangeEvent,
-  Platform,
   Pressable,
   Share,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import { PlatenControls } from "@/components/PlatenControls";
 import { PlatenPaperStage } from "@/components/PlatenPaperStage";
+import { useKeyboardHeightSV } from "@/hooks/useKeyboardHeightSV";
 import {
   getNoteById,
   loadLampSettings,
@@ -51,9 +54,12 @@ export default function NoteEditorScreen() {
   const [loaded, setLoaded] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isEditorFocused, setIsEditorFocused] = useState(false);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [rootSizes, setRootSizes] = useState({ height: 0, maxHeight: 0 });
   const [lamp, setLamp] = useState<LampSettings>(DEFAULT_LAMP_SETTINGS);
+
+  const rootHeightSV = useSharedValue(0);
+  const rootMaxHeightSV = useSharedValue(0);
+  const restBottomPaddingSV = useSharedValue(Math.max(8, insets.bottom));
+  const animatedKeyboard = useKeyboardHeightSV();
 
   const latestContentRef = useRef("");
   const dirtyRef = useRef(false);
@@ -180,47 +186,39 @@ export default function NoteEditorScreen() {
       : `${formatGroupedNumber(content.length)} chars`;
 
   useEffect(() => {
-    const showEvt =
-      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const hideEvt =
-      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    restBottomPaddingSV.set(Math.max(8, insets.bottom));
+  }, [insets.bottom, restBottomPaddingSV]);
 
-    const subShow = Keyboard.addListener(showEvt, (event) => {
-      setKeyboardHeight(event.endCoordinates?.height ?? 0);
-    });
-    const subHide = Keyboard.addListener(hideEvt, () => {
-      setKeyboardHeight(0);
-    });
+  const handleRootLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const { height } = event.nativeEvent.layout;
+      if (height > 0) {
+        rootHeightSV.set(height);
+        if (height > rootMaxHeightSV.get()) {
+          rootMaxHeightSV.set(height);
+        }
+      }
+    },
+    [rootHeightSV, rootMaxHeightSV]
+  );
 
-    return () => {
-      subShow.remove();
-      subHide.remove();
+  const bottomControlsAnimatedStyle = useAnimatedStyle(() => {
+    const kbH = animatedKeyboard.height.value;
+    const osShrankBy = Math.max(0, rootMaxHeightSV.value - rootHeightSV.value);
+    const effectiveKbOffset = Math.max(0, kbH - osShrankBy);
+    const closedRestOffset = Math.max(0, restBottomPaddingSV.value - kbH);
+    const liftY = effectiveKbOffset + closedRestOffset;
+    return {
+      transform: [{ translateY: -liftY }],
     };
-  }, []);
-
-  const handleRootLayout = useCallback((event: LayoutChangeEvent) => {
-    const { height } = event.nativeEvent.layout;
-    if (height > 0) {
-      setRootSizes((prev) => ({
-        height,
-        maxHeight: Math.max(prev.maxHeight, height),
-      }));
-    }
-  }, []);
+  });
 
   const topHeaderHeight = insets.top + 52;
-  const controlsReserved = isEditorFocused ? 68 : 88 + insets.bottom;
-  const osShrankBy = Math.max(0, rootSizes.maxHeight - rootSizes.height);
-  const controlsKeyboardBottom = isEditorFocused
-    ? Math.max(0, keyboardHeight - osShrankBy)
-    : 0;
+  const controlsReserved = isEditorFocused ? 84 : 88 + insets.bottom;
 
   return (
     <View style={styles.root} onLayout={handleRootLayout}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
+      <View style={styles.flex}>
         {/* Full-Screen Platen Stage */}
         <View style={styles.flex}>
           {loaded && (
@@ -232,6 +230,8 @@ export default function NoteEditorScreen() {
               topInsetPadding={topHeaderHeight}
               bottomReservedHeight={controlsReserved}
               onFocusChange={setIsEditorFocused}
+              keyboardHeightSV={animatedKeyboard.height}
+              keyboardStateSV={animatedKeyboard.state}
             />
           )}
 
@@ -271,22 +271,46 @@ export default function NoteEditorScreen() {
               <Pressable
                 onPress={handleToggleSound}
                 hitSlop={8}
-                accessibilityLabel="Toggle typewriter key sound"
+                accessibilityLabel={
+                  lamp.soundEnabled
+                    ? "Mute typewriter key sound"
+                    : "Enable typewriter key sound"
+                }
                 style={({ pressed }) => [
                   styles.hapticsChip,
                   !lamp.soundEnabled && styles.hapticsChipOff,
                   pressed && styles.iconButtonPressed,
                 ]}
               >
-                <Text
-                  style={[
-                    styles.hapticsText,
-                    { fontFamily },
-                    !lamp.soundEnabled && styles.hapticsTextOff,
-                  ]}
-                >
-                  {lamp.soundEnabled ? "SFX" : "SILENT"}
-                </Text>
+                <Svg width={13} height={13} viewBox="0 0 24 24">
+                  <Path
+                    d="M11 5L6 9H2v6h4l5 4V5z"
+                    fill="none"
+                    stroke={lamp.soundEnabled ? "#D3C5A2" : "#7E796F"}
+                    strokeWidth={1.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  {lamp.soundEnabled ? (
+                    <Path
+                      d="M15.54 8.46a5 5 0 0 1 0 7.07M18.6 5.4a9 9 0 0 1 0 13.2"
+                      fill="none"
+                      stroke="#D3C5A2"
+                      strokeWidth={1.8}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ) : (
+                    <Path
+                      d="M22 9l-6 6M16 9l6 6"
+                      fill="none"
+                      stroke="#7E796F"
+                      strokeWidth={1.8}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                </Svg>
               </Pressable>
 
               <Pressable
@@ -333,26 +357,20 @@ export default function NoteEditorScreen() {
             </View>
           </Pressable>
 
-          {/* Floating / Docked Mechanical Lamp Controls */}
-          <View
+          {/* Floating Mechanical Lamp Controls */}
+          <Animated.View
             pointerEvents="box-none"
-            style={[
-              styles.bottomControlsAnchor,
-              {
-                bottom: controlsKeyboardBottom,
-                paddingBottom: isEditorFocused ? 0 : Math.max(8, insets.bottom),
-              },
-            ]}
+            style={[styles.bottomControlsAnchor, bottomControlsAnimatedStyle]}
           >
             <PlatenControls
               lamp={lamp}
               onChangeLamp={handleChangeLamp}
               fontLoaded={fontsLoaded}
-              floating={!isEditorFocused}
+              floating
             />
-          </View>
+          </Animated.View>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </View>
   );
 }
