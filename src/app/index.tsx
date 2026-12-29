@@ -3,9 +3,10 @@ import {
   CourierPrime_700Bold,
   useFonts,
 } from "@expo-google-fonts/courier-prime";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  AppState,
   BackHandler,
   Keyboard,
   LayoutChangeEvent,
@@ -179,11 +180,25 @@ export default function PlatenDeskScreen() {
   }, [activeNoteId]);
 
   useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active") {
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        if (lampSaveTimerRef.current) {
+          clearTimeout(lampSaveTimerRef.current);
+          lampSaveTimerRef.current = null;
+        }
+        flushSave().catch(() => {});
+      }
+    });
     return () => {
+      sub.remove();
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       if (lampSaveTimerRef.current) clearTimeout(lampSaveTimerRef.current);
     };
-  }, []);
+  }, [flushSave]);
 
   const handleOpenNote = useCallback((note: Note) => {
     latestContentRef.current = note.content;
@@ -368,6 +383,31 @@ export default function PlatenDeskScreen() {
     };
   });
 
+  const homeContent = useMemo(
+    () => (
+      <PlatenHomeSheet
+        notes={notes}
+        isLoaded={ready}
+        fontLoaded={fontsLoaded}
+        hapticsEnabled={lamp.hapticsEnabled}
+        onCreateNote={handleCreateNote}
+        onSelectNote={handleOpenNote}
+        onDeleteNote={handleDeletePrompt}
+        onSwipeDeleteNote={handleSwipeDelete}
+      />
+    ),
+    [
+      notes,
+      ready,
+      fontsLoaded,
+      lamp.hapticsEnabled,
+      handleCreateNote,
+      handleOpenNote,
+      handleDeletePrompt,
+      handleSwipeDelete,
+    ]
+  );
+
   const fontFamily = fontsLoaded ? TYPEWRITER_FONT_FAMILY : FALLBACK_MONO_FONT;
   const charCountLabel =
     editorContent.length <= PAGE_TARGET_CHARS
@@ -400,18 +440,7 @@ export default function PlatenDeskScreen() {
           keyboardHeightSV={animatedKeyboard.height}
           keyboardStateSV={animatedKeyboard.state}
           onSwipeBack={handleBackToHome}
-          homeContent={
-            <PlatenHomeSheet
-              notes={notes}
-              isLoaded={ready}
-              fontLoaded={fontsLoaded}
-              hapticsEnabled={lamp.hapticsEnabled}
-              onCreateNote={handleCreateNote}
-              onSelectNote={handleOpenNote}
-              onDeleteNote={handleDeletePrompt}
-              onSwipeDeleteNote={handleSwipeDelete}
-            />
-          }
+          homeContent={homeContent}
         />
 
           {/* Optional tap-to-skip surface during onboarding */}

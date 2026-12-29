@@ -6,6 +6,7 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AppState,
   Keyboard,
   LayoutChangeEvent,
   Pressable,
@@ -96,7 +97,21 @@ export default function NoteEditorScreen() {
   }, [noteId]);
 
   useEffect(() => {
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active") {
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = null;
+        }
+        if (lampSaveTimerRef.current) {
+          clearTimeout(lampSaveTimerRef.current);
+          lampSaveTimerRef.current = null;
+        }
+        flushSave().catch(() => {});
+      }
+    });
     return () => {
+      sub.remove();
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current);
       }
@@ -107,7 +122,7 @@ export default function NoteEditorScreen() {
         upsertNoteContent(noteId, latestContentRef.current).catch(() => {});
       }
     };
-  }, [noteId]);
+  }, [flushSave, noteId]);
 
   const handleChangeText = useCallback(
     (nextText: string) => {

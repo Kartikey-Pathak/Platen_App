@@ -1,15 +1,21 @@
 import { Asset } from "expo-asset";
-import { AudioPlayer, setAudioModeAsync, useAudioPlayer } from "expo-audio";
+import {
+  AudioPlayer,
+  setAudioModeAsync,
+  setIsAudioActiveAsync,
+  useAudioPlayer,
+} from "expo-audio";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 const TYPE_SOUND_SOURCE = require("../../assets/type.mp3");
 const NEXT_SOUND_SOURCE = require("../../assets/next.mp3");
 
+// didJustFinish is event-driven natively; a high updateInterval avoids idle Android polling wakeups.
 const PLAYER_OPTIONS = {
-  updateInterval: 60,
+  updateInterval: 10000,
   downloadFirst: true,
-  keepAudioSessionActive: true,
+  keepAudioSessionActive: false,
 } as const;
 
 /** Calibrated output levels for crisp, balanced typewriter acoustics. */
@@ -173,12 +179,11 @@ export function useTypewriterSound(enabled = true) {
   const p0 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
   const p1 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
   const p2 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
-  const p3 = useAudioPlayer(TYPE_SOUND_SOURCE, PLAYER_OPTIONS);
 
   const n0 = useAudioPlayer(NEXT_SOUND_SOURCE, PLAYER_OPTIONS);
   const n1 = useAudioPlayer(NEXT_SOUND_SOURCE, PLAYER_OPTIONS);
 
-  const typePool = useMemo(() => [p0, p1, p2, p3], [p0, p1, p2, p3]);
+  const typePool = useMemo(() => [p0, p1, p2], [p0, p1, p2]);
   const nextPool = useMemo(() => [n0, n1], [n0, n1]);
 
   const typeIndexRef = useRef(0);
@@ -189,13 +194,60 @@ export function useTypewriterSound(enabled = true) {
   const webTypeDecodedRef = useRef<DecodedWebSound | null>(null);
   const webNextDecodedRef = useRef<DecodedWebSound | null>(null);
 
-  // Keep native audio session warm & mix cleanly with background audio
+  // Release native audio focus/session when muted or backgrounded for zero background drain
   useEffect(() => {
-    setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: false,
-      interruptionMode: "mixWithOthers",
-    }).catch(() => {});
+    if (Platform.OS === "web") return;
+
+    const pauseAllAndRelease = () => {
+      [...typePool, ...nextPool].forEach((player) => {
+        try {
+          if (player.playing) {
+            player.pause();
+          }
+        } catch {
+          // Ignore transient pause errors
+        }
+      });
+      setIsAudioActiveAsync(false).catch(() => {});
+    };
+
+    const activateAudio = () => {
+      setIsAudioActiveAsync(true)
+        .then(() =>
+          setAudioModeAsync({
+            playsInSilentMode: true,
+            shouldPlayInBackground: false,
+            interruptionMode: "mixWithOthers",
+          })
+        )
+        .catch(() => {});
+    };
+
+    if (enabled && AppState.currentState === "active") {
+      activateAudio();
+    } else {
+      pauseAllAndRelease();
+    }
+
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState !== "active") {
+        pauseAllAndRelease();
+      } else if (enabled) {
+        activateAudio();
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
+  }, [enabled, typePool, nextPool]);
+
+  // Release audio session cleanly on unmount
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    return () => {
+      setIsAudioActiveAsync(false).catch(() => {});
+    };
   }, []);
 
   // Apply calibrated volumes and pre-rewind native players immediately upon finishing

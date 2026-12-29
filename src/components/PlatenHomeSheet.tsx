@@ -351,7 +351,7 @@ const SwipeableSheetRow = React.memo(function SwipeableSheetRow({
  * Paper-ink home sheets view matching the desk reference: lives transparently on
  * the persistent textured paper and scrolls smoothly behind the center console.
  */
-export function PlatenHomeSheet({
+export const PlatenHomeSheet = React.memo(function PlatenHomeSheet({
   notes,
   isLoaded,
   fontLoaded,
@@ -693,9 +693,9 @@ export function PlatenHomeSheet({
                 bounces={false}
                 overScrollMode="never"
                 removeClippedSubviews={Platform.OS === "android"}
-                initialNumToRender={10}
-                maxToRenderPerBatch={8}
-                windowSize={7}
+                initialNumToRender={8}
+                maxToRenderPerBatch={6}
+                windowSize={5}
                 scrollEventThrottle={16}
                 onScroll={(e) => {
                   listScrollYSV.set(e.nativeEvent.contentOffset.y);
@@ -750,7 +750,7 @@ export function PlatenHomeSheet({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

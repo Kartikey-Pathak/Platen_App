@@ -104,7 +104,7 @@ const TEXT_HORIZONTAL_PADDING = 44;
 const PLATEN_HEIGHT = 54;
 const PAPER_OVERLAP_INTO_PLATEN = 18;
 /** Keeps typing baseline 4px above the T-hammer (top at paperBottom - 28). */
-const ACTIVE_LINE_BOTTOM_OFFSET = 32;
+const ACTIVE_LINE_BOTTOM_OFFSET = 35;
 const BG_VOID = "#171715";
 const PAPER_TONE = "#443E35";
 const PAPER_TEXTURE_SOURCE = require("../../assets/paper-texture.jpg");
@@ -267,7 +267,9 @@ const MemoBackdropPaper = React.memo(function MemoBackdropPaper({
             gradientUnits="userSpaceOnUse"
           >
             <Stop offset="0%" stopColor="#2A251F" stopOpacity={0.34} />
+            <Stop offset="24%" stopColor="#352F27" stopOpacity={0.2} />
             <Stop offset="48%" stopColor={PAPER_TONE} stopOpacity={0.08} />
+            <Stop offset="76%" stopColor="#332D25" stopOpacity={0.24} />
             <Stop offset="100%" stopColor="#24201A" stopOpacity={0.42} />
           </LinearGradient>
         </Defs>
@@ -310,9 +312,9 @@ const MemoLampSvg = React.memo(function MemoLampSvg({
   );
   const sinA = Math.sin(halfAngleRad);
   const cosA = Math.cos(halfAngleRad);
-  const feather = 72;
-  const apexOffset = 14;
-  const oy = lampOriginY + 12;
+  const feather = 86;
+  const apexOffset = 16;
+  const oy = lampCanvasH - 14;
 
   const rOriginX = lampCx + apexOffset;
   const rS = { x: rOriginX - cosA * 10, y: oy - sinA * 10 };
@@ -325,6 +327,7 @@ const MemoLampSvg = React.memo(function MemoLampSvg({
   return (
     <Svg width={lampW} height={lampCanvasH}>
       <Defs>
+        {/* Multi-stop smooth falloff eliminates 8-bit Skia banding on Android */}
         <RadialGradient
           id="lampRadialBloom"
           cx={lampCx}
@@ -335,23 +338,48 @@ const MemoLampSvg = React.memo(function MemoLampSvg({
         >
           <Stop
             offset="0%"
-            stopColor="#FFF6DC"
-            stopOpacity={Math.min(0.86, 0.8 * intensityFactor)}
+            stopColor="#FFF7DF"
+            stopOpacity={Math.min(0.88, 0.84 * intensityFactor)}
+          />
+          <Stop
+            offset="9%"
+            stopColor="#FDF1CB"
+            stopOpacity={Math.min(0.83, 0.78 * intensityFactor)}
           />
           <Stop
             offset="18%"
-            stopColor="#F2DFAC"
-            stopOpacity={Math.min(0.76, 0.68 * intensityFactor)}
+            stopColor="#F5E1AE"
+            stopOpacity={Math.min(0.76, 0.69 * intensityFactor)}
           />
           <Stop
-            offset="42%"
-            stopColor="#BBA67B"
-            stopOpacity={Math.min(0.56, 0.46 * intensityFactor)}
+            offset="28%"
+            stopColor="#E5CA90"
+            stopOpacity={Math.min(0.66, 0.58 * intensityFactor)}
           />
           <Stop
-            offset="72%"
-            stopColor="#5A503E"
-            stopOpacity={Math.min(0.32, 0.22 * intensityFactor)}
+            offset="40%"
+            stopColor="#CCB079"
+            stopOpacity={Math.min(0.54, 0.45 * intensityFactor)}
+          />
+          <Stop
+            offset="52%"
+            stopColor="#AD9466"
+            stopOpacity={Math.min(0.42, 0.33 * intensityFactor)}
+          />
+          <Stop
+            offset="65%"
+            stopColor="#8B7652"
+            stopOpacity={Math.min(0.3, 0.22 * intensityFactor)}
+          />
+          <Stop
+            offset="78%"
+            stopColor="#6B5B42"
+            stopOpacity={Math.min(0.18, 0.12 * intensityFactor)}
+          />
+          <Stop
+            offset="90%"
+            stopColor="#514637"
+            stopOpacity={Math.min(0.08, 0.04 * intensityFactor)}
           />
           <Stop offset="100%" stopColor={PAPER_TONE} stopOpacity="0" />
         </RadialGradient>
@@ -365,8 +393,11 @@ const MemoLampSvg = React.memo(function MemoLampSvg({
           gradientUnits="userSpaceOnUse"
         >
           <Stop offset="0%" stopColor="#26241F" stopOpacity="0" />
-          <Stop offset="48%" stopColor="#26241F" stopOpacity="0.46" />
-          <Stop offset="100%" stopColor="#26241F" stopOpacity="0.88" />
+          <Stop offset="18%" stopColor="#26241F" stopOpacity="0.1" />
+          <Stop offset="38%" stopColor="#26241F" stopOpacity="0.28" />
+          <Stop offset="58%" stopColor="#26241F" stopOpacity="0.5" />
+          <Stop offset="78%" stopColor="#26241F" stopOpacity="0.69" />
+          <Stop offset="100%" stopColor="#26241F" stopOpacity="0.82" />
         </LinearGradient>
 
         <LinearGradient
@@ -378,15 +409,18 @@ const MemoLampSvg = React.memo(function MemoLampSvg({
           gradientUnits="userSpaceOnUse"
         >
           <Stop offset="0%" stopColor="#26241F" stopOpacity="0" />
-          <Stop offset="48%" stopColor="#26241F" stopOpacity="0.46" />
-          <Stop offset="100%" stopColor="#26241F" stopOpacity="0.88" />
+          <Stop offset="18%" stopColor="#26241F" stopOpacity="0.1" />
+          <Stop offset="38%" stopColor="#26241F" stopOpacity="0.28" />
+          <Stop offset="58%" stopColor="#26241F" stopOpacity="0.5" />
+          <Stop offset="78%" stopColor="#26241F" stopOpacity="0.69" />
+          <Stop offset="100%" stopColor="#26241F" stopOpacity="0.82" />
         </LinearGradient>
 
         <RadialGradient
           id="typingCoreGlow"
           cx={lampCx}
           cy={lampOriginY - 10}
-          r={64}
+          r={76}
           gradientUnits="userSpaceOnUse"
         >
           <Stop
@@ -395,9 +429,24 @@ const MemoLampSvg = React.memo(function MemoLampSvg({
             stopOpacity={Math.min(0.9, 0.74 * intensityFactor)}
           />
           <Stop
-            offset="60%"
+            offset="20%"
+            stopColor="#FDF3D4"
+            stopOpacity={Math.min(0.76, 0.6 * intensityFactor)}
+          />
+          <Stop
+            offset="42%"
+            stopColor="#FAEBBE"
+            stopOpacity={Math.min(0.56, 0.42 * intensityFactor)}
+          />
+          <Stop
+            offset="64%"
             stopColor="#F5E1B0"
-            stopOpacity={Math.min(0.42, 0.3 * intensityFactor)}
+            stopOpacity={Math.min(0.32, 0.22 * intensityFactor)}
+          />
+          <Stop
+            offset="84%"
+            stopColor="#F5E1B0"
+            stopOpacity={Math.min(0.12, 0.08 * intensityFactor)}
           />
           <Stop offset="100%" stopColor="#F5E1B0" stopOpacity="0" />
         </RadialGradient>
@@ -599,7 +648,9 @@ export function PlatenPaperStage({
     [noteKey]
   );
 
-  const { playTypeSound, playNextLineSound } = useTypewriterSound(lamp.soundEnabled);
+  const { playTypeSound, playNextLineSound } = useTypewriterSound(
+    lamp.soundEnabled && !isHomeMode
+  );
 
   const foldProgress = useSharedValue(0);
   const lampDimProgress = useSharedValue(isHomeMode ? 0.42 : 1);
@@ -621,9 +672,31 @@ export function PlatenPaperStage({
   const stepSizeSV = useSharedValue(10);
   const hapticsEnabledSV = useSharedValue(lamp.hapticsEnabled);
   const hammerOffsetY = useSharedValue(0);
+  const hammerBounceScale = useSharedValue(1);
   const keystrokeFlare = useSharedValue(0);
   const backDragX = useSharedValue(0);
   const backSwipeArmedSV = useSharedValue(false);
+
+  const triggerHammerBounce = useCallback(() => {
+    hammerOffsetY.set(
+      withSequence(
+        withTiming(-7.5, { duration: 38, easing: Easing.out(Easing.quad) }),
+        withSpring(0, { damping: 8, stiffness: 460, mass: 0.48 })
+      )
+    );
+    hammerBounceScale.set(
+      withSequence(
+        withTiming(1.14, { duration: 38, easing: Easing.out(Easing.quad) }),
+        withSpring(1, { damping: 9, stiffness: 440, mass: 0.45 })
+      )
+    );
+    keystrokeFlare.set(
+      withSequence(
+        withTiming(1, { duration: 45 }),
+        withTiming(0, { duration: 150 })
+      )
+    );
+  }, [hammerBounceScale, hammerOffsetY, keystrokeFlare]);
 
   const osShrankBy = Math.max(0, stageSize.maxHeight - stageSize.height);
   const rawKbForPaper =
@@ -755,18 +828,7 @@ export function PlatenPaperStage({
         playTypeSound();
       }
       triggerKeystrokeHaptic(lamp.hapticsEnabled, isNewline);
-      hammerOffsetY.set(
-        withSequence(
-          withTiming(-4, { duration: 42 }),
-          withSpring(0, { damping: 16, stiffness: 420 })
-        )
-      );
-      keystrokeFlare.set(
-        withSequence(
-          withTiming(1, { duration: 45 }),
-          withTiming(0, { duration: 150 })
-        )
-      );
+      triggerHammerBounce();
     }
   }, [
     isOnboardingMode,
@@ -775,8 +837,7 @@ export function PlatenPaperStage({
     lamp.hapticsEnabled,
     playNextLineSound,
     playTypeSound,
-    hammerOffsetY,
-    keystrokeFlare,
+    triggerHammerBounce,
   ]);
 
   const textAreaWidth = Math.max(
@@ -1435,18 +1496,7 @@ export function PlatenPaperStage({
           scrollToActiveLine(nextLayout.visualLine);
         }
         triggerKeystrokeHaptic(lamp.hapticsEnabled, addedNewline);
-        hammerOffsetY.set(
-          withSequence(
-            withTiming(-4, { duration: 42 }),
-            withSpring(0, { damping: 16, stiffness: 420 })
-          )
-        );
-        keystrokeFlare.set(
-          withSequence(
-            withTiming(1, { duration: 45 }),
-            withTiming(0, { duration: 150 })
-          )
-        );
+        triggerHammerBounce();
       } else if (nextText !== prevText) {
         if (pending.typeCount > 0) {
           pending.typeCount -= 1;
@@ -1472,8 +1522,7 @@ export function PlatenPaperStage({
       onChangeText,
       playNextLineSound,
       playTypeSound,
-      hammerOffsetY,
-      keystrokeFlare,
+      triggerHammerBounce,
       setCursorIndex,
       setMeasuredContentHeight,
       scrollToActiveLine,
@@ -1618,7 +1667,7 @@ export function PlatenPaperStage({
 
   const fontFamily = fontLoaded ? TYPEWRITER_FONT_BOLD : FALLBACK_MONO_FONT;
 
-  const lampW = Math.max(620, stageSize.width * 2.4);
+  const lampW = Math.max(560, stageSize.width * 2);
   const lampCx = lampW / 2;
   const lampCanvasH = Math.max(320, Math.round(stageSize.maxHeight * 0.72));
   const lampOriginY = lampCanvasH - 34;
@@ -1677,7 +1726,10 @@ export function PlatenPaperStage({
   }));
 
   const hammerAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: hammerOffsetY.value }],
+    transform: [
+      { translateY: hammerOffsetY.value },
+      { scale: hammerBounceScale.value },
+    ],
   }));
 
   const flareAnimatedStyle = useAnimatedStyle(() => ({
@@ -1813,6 +1865,7 @@ export function PlatenPaperStage({
             {/* Subtle keystroke tungsten shimmer */}
             <Animated.View
               pointerEvents="none"
+              renderToHardwareTextureAndroid
               style={[styles.flareSpot, { bottom: 6 }, flareAnimatedStyle]}
             >
               <MemoFlareSvg />
@@ -1951,7 +2004,9 @@ export function PlatenPaperStage({
                     gradientUnits="userSpaceOnUse"
                   >
                     <Stop offset="0%" stopColor="#26241F" stopOpacity="0.48" />
+                    <Stop offset="25%" stopColor="#292620" stopOpacity="0.33" />
                     <Stop offset="55%" stopColor="#2E2B25" stopOpacity="0.18" />
+                    <Stop offset="80%" stopColor="#322E28" stopOpacity="0.06" />
                     <Stop offset="100%" stopColor="#34312B" stopOpacity="0" />
                   </LinearGradient>
                 </Defs>
@@ -1986,10 +2041,11 @@ export function PlatenPaperStage({
           {/* Persistent Full-Width Platen Roller Bar + Draggable Capsule Carriage */}
           <Animated.View
             pointerEvents={isEditorMode ? "box-none" : "none"}
-            renderToHardwareTextureAndroid
             style={[styles.platenBarWrap, platenBarAnimatedStyle]}
           >
-            <MemoPlatenRollerSvg stageWidth={stageSize.width} />
+            <View pointerEvents="none" renderToHardwareTextureAndroid>
+              <MemoPlatenRollerSvg stageWidth={stageSize.width} />
+            </View>
 
             <GestureDetector gesture={carriagePanGesture}>
               <Animated.View style={[styles.carriageHitArea, carriageAnimatedStyle]}>
@@ -2144,7 +2200,7 @@ const styles = StyleSheet.create({
   },
   carriageHitArea: {
     position: "absolute",
-    top: -12,
+    top: -15,
     left: 0,
     width: 74,
     paddingTop: 2,
@@ -2156,18 +2212,18 @@ const styles = StyleSheet.create({
     marginBottom: 1,
   },
   hammerTopBar: {
-    width: 18,
-    height: 4,
-    borderRadius: 1.5,
+    width: 22,
+    height: 5,
+    borderRadius: 2,
     backgroundColor: "#161513",
-    borderTopWidth: 0.6,
-    borderTopColor: "rgba(255, 240, 200, 0.35)",
+    borderTopWidth: 0.7,
+    borderTopColor: "rgba(255, 240, 200, 0.38)",
   },
   hammerStem: {
-    width: 4.5,
-    height: 9,
+    width: 5.5,
+    height: 12,
     backgroundColor: "#1E1D19",
-    borderLeftWidth: 0.5,
+    borderLeftWidth: 0.6,
     borderLeftColor: "rgba(255, 240, 200, 0.25)",
   },
   carriageBody: {

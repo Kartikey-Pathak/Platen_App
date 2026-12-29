@@ -139,7 +139,7 @@ function formatIntensityLabel(intensity: LampIntensity): string {
   return "High";
 }
 
-export function PlatenControls({
+export const PlatenControls = React.memo(function PlatenControls({
   lamp,
   onChangeLamp,
   fontLoaded,
@@ -263,7 +263,7 @@ export function PlatenControls({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
